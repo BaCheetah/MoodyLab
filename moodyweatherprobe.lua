@@ -8,7 +8,8 @@
 --   mwp_set <profile> [blend] [force] [rebuild]
 --                                     call EnvironmentModule.BlendTimeOfDay directly
 --                                     defaults: blend 0, force 1, rebuild 1
---   mwp_watch [sec]                   log game time + rain every [sec] real seconds, 0 = off
+--   mwp_watch [sec]                   log game time, rain and clock state (paused, faked TOD,
+--                                     time ratio, time jumps) every [sec] real seconds, 0 = off
 -- Everything goes to kcd.log with the tag [MWProbe].
 
 MoodyWeatherProbe = MoodyWeatherProbe or {}
@@ -60,6 +61,26 @@ local function gameTime()
 	local okH, h = call(Calendar and Calendar.GetWorldHourOfDay)
 	local okD, d = call(Calendar and Calendar.GetWorldDay)
 	return okD and tonumber(d) or -1, okH and tonumber(h) or -1
+end
+
+-- vanilla profile names (mission_mission0.xml, all three levels; see docs/findings-phase0.md §4)
+local KNOWN = {}
+for n in ([[cloudless_sunny cloudless_sunny_B semicloudy_clear semicloudy_clear_B
+	cloudy_no_rain cloudy_no_rain_B cloudy_no_rain_C cloudy_frequent_showers cloudy_frequent_showers_B
+	summer_overcast summer_overcast_B summer_overcast_C summer_overcast_B_no_rain
+	foggy_drizzly foggy_drizzly_B foggy_storm foggy_storm_B foggy_storm_no_rain]]):gmatch("%S+") do
+	KNOWN[n] = true
+end
+
+-- clock state: paused / faked time of day / time ratio (quest-detection candidates)
+local function clockState()
+	local C = Calendar
+	local okP, paused = call(C and C.IsWorldTimePaused)
+	local okF, faked = call(C and C.IsFakedTimeOfDay)
+	local okR, ratio = call(C and C.GetWorldTimeRatio)
+	return string.format("pausiert %s | fake %s | ratio %s",
+		okP and tostring(paused) or "?", okF and tostring(faked) or "?",
+		okR and tostring(ratio) or "?")
 end
 
 local function rain()
@@ -115,8 +136,11 @@ function P.Set(name, blend, force, rebuild)
 	local em = EnvironmentModule
 	if em == nil then log("FEHLER: EnvironmentModule ist nil"); return end
 	local d, h = gameTime()
-	log("Set '%s' blend=%s force=%s rebuild=%s (Tag %d, %.2f h, Regen vorher %.3f)",
-		name, tostring(blend), tostring(force), tostring(rebuild), d, h, rain())
+	if not KNOWN[name] and not name:match("^q_") then
+		log("WARNUNG: '%s' ist kein bekanntes Profil, das Spiel ignoriert unbekannte Namen stumm", name)
+	end
+	log("Set '%s' blend=%s force=%s rebuild=%s (Tag %d, %.2f h, Regen vorher %.3f | %s)",
+		name, tostring(blend), tostring(force), tostring(rebuild), d, h, rain(), clockState())
 	local ok, r1, r2 = call(em.BlendTimeOfDay, name, blend, force)
 	log("BlendTimeOfDay (Punkt-Aufruf): ok=%s ret=%s %s", tostring(ok), tostring(r1), tostring(r2))
 	if not ok then
@@ -142,8 +166,14 @@ local function watchTick()
 	local mark = ""
 	if w.lastRain and math.abs(r - w.lastRain) > 0.05 then mark = "  <- Regen aendert sich" end
 	if w.lastHour and h >= 0 and w.lastHour >= 0 and h < w.lastHour then mark = mark .. "  <- neuer Tag" end
-	log("watch Tag %d %.2f h | Regen %.3f | RainCurrentAmount %s%s", d, h, r, okA and tostring(amt) or "?", mark)
-	w.lastRain, w.lastHour = r, h
+	-- normal ratio ~15: 10 real s ~ 0.04 game h; skip ~0.14 h; far beyond that = jump (cutscene/quest)
+	if w.lastDay and d >= 0 and h >= 0 then
+		local dt = (d - w.lastDay) * 24 + (h - w.lastHour)
+		if dt > w.sec * 0.05 then mark = mark .. string.format("  <- Zeitsprung %.2f h", dt) end
+	end
+	log("watch Tag %d %.2f h | Regen %.3f | RainCurrentAmount %s | %s%s",
+		d, h, r, okA and tostring(amt) or "?", clockState(), mark)
+	w.lastRain, w.lastHour, w.lastDay = r, h, d
 	w.timer = Script.SetTimer(w.sec * 1000, watchTick)
 end
 
