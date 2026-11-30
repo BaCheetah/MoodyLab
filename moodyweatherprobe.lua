@@ -8,6 +8,8 @@
 --   mwp_set <profile> [blend] [force] [rebuild]
 --                                     call EnvironmentModule.BlendTimeOfDay directly
 --                                     defaults: blend 0, force 1, rebuild 1
+--   mwp_cvar <name> [value]           read a cvar, or set it (System.SetCVar) and read it back
+--   mwp_hold <profile> [every_h] [blend]  re-apply a profile every [every_h] game hours, 0 = off
 --   mwp_watch [sec]                   log game time, rain and clock state (paused, faked TOD,
 --                                     time ratio, time jumps) every [sec] real seconds, 0 = off
 -- Everything goes to kcd.log with the tag [MWProbe].
@@ -163,6 +165,7 @@ local function watchTick()
 	local d, h = gameTime()
 	local r = rain()
 	local okA, amt = pcall(System.GetCVar, "wh_env_RainCurrentAmount")
+	local okD, delay = pcall(System.GetCVar, "wh_env_RandomPresetDelay")
 	local mark = ""
 	if w.lastRain and math.abs(r - w.lastRain) > 0.05 then mark = "  <- Regen aendert sich" end
 	if w.lastHour and h >= 0 and w.lastHour >= 0 and h < w.lastHour then mark = mark .. "  <- neuer Tag" end
@@ -171,8 +174,8 @@ local function watchTick()
 		local dt = (d - w.lastDay) * 24 + (h - w.lastHour)
 		if dt > w.sec * 0.05 then mark = mark .. string.format("  <- Zeitsprung %.2f h", dt) end
 	end
-	log("watch Tag %d %.2f h | Regen %.3f | RainCurrentAmount %s | %s%s",
-		d, h, r, okA and tostring(amt) or "?", clockState(), mark)
+	log("watch Tag %d %.2f h | Regen %.3f | RainCurrentAmount %s | PresetDelay %s | %s%s",
+		d, h, r, okA and tostring(amt) or "?", okD and tostring(delay) or "?", clockState(), mark)
 	w.lastRain, w.lastHour, w.lastDay = r, h, d
 	w.timer = Script.SetTimer(w.sec * 1000, watchTick)
 end
@@ -189,7 +192,70 @@ function P.Watch(sec)
 	log("watch an, alle %.1fs", sec)
 end
 
+-- mwp_hold <profile> [every_h=1] [blend=3600]: re-apply a profile every [every_h] game hours
+-- (spike 1.0b: does re-applying keep vanilla's own profile change away? 0 / no args = off)
+local function worldHours()
+	local d, h = gameTime()
+	if d < 0 or h < 0 then return nil end
+	return d * 24 + h
+end
+
+local function holdApply(reason)
+	local hd = P.hold
+	local okB, eB = call(EnvironmentModule and EnvironmentModule.BlendTimeOfDay, hd.name, hd.blend, false)
+	hd.lastAt = worldHours()
+	local d, h = gameTime()
+	log("hold %s '%s' (blend %s) ok=%s ret=%s | Tag %d %.2f h | Regen %.3f | %s",
+		reason, hd.name, tostring(hd.blend), tostring(okB), tostring(eB), d, h, rain(), clockState())
+end
+
+local function holdTick()
+	local hd = P.hold
+	if not hd then return end
+	local now = worldHours()
+	if now and hd.lastAt and (now - hd.lastAt >= hd.every or now < hd.lastAt) then holdApply("erneut") end
+	hd.timer = Script.SetTimer(5000, holdTick)
+end
+
+function P.HoldLine(line)
+	local a = words(line)
+	if P.hold then
+		if P.hold.timer then Script.KillTimer(P.hold.timer) end
+		P.hold = nil
+	end
+	if not a[1] or a[1] == "0" or a[1] == "off" then log("hold aus"); return end
+	if not KNOWN[a[1]] then log("WARNUNG: '%s' ist kein bekanntes Profil", a[1]) end
+	P.hold = { name = a[1], every = toNum(a[2], 1), blend = toNum(a[3], 3600) }
+	holdApply("start")
+	P.hold.timer = Script.SetTimer(5000, holdTick)
+	log("hold an: '%s' alle %.2f Spielstunden", P.hold.name, P.hold.every)
+end
+
+-- mwp_cvar <name> [value]: read a cvar, or set it via System.SetCVar and read it back
+-- (spike 1.0: can mod Lua switch off vanilla's random roll via wh_env_RandomPresetDelay?)
+function P.CVarLine(line)
+	local a = words(line)
+	local name, value = a[1], a[2]
+	if not name then log("Nutzung: mwp_cvar <name> [wert]"); return end
+	local okG, before = pcall(System.GetCVar, name)
+	if value == nil then
+		log("cvar %s = %s", name, okG and tostring(before) or "? (" .. tostring(before) .. ")")
+		return
+	end
+	local okS, eS = pcall(System.SetCVar, name, tonumber(value) or value)
+	local okA, after = pcall(System.GetCVar, name)
+	log("cvar %s: vorher %s | SetCVar(%s) ok=%s ret=%s | nachher %s", name,
+		okG and tostring(before) or "?", value, tostring(okS), tostring(eS), okA and tostring(after) or "?")
+	if okA and tostring(after) ~= tostring(before) then
+		log("cvar %s: Aenderung wirksam (Lesewert)", name)
+	else
+		log("cvar %s: WARNUNG Lesewert unveraendert, SetCVar wohl blockiert", name)
+	end
+end
+
 System.AddCCommand("mwp_dump", "MoodyWeatherProbe.Dump()", "MWProbe: EnvironmentModule/Calendar API + weather cvars")
+System.AddCCommand("mwp_hold", "MoodyWeatherProbe.HoldLine('%line')", "MWProbe: <profile> [every_h=1] [blend=3600] re-apply a profile, 0 = off")
+System.AddCCommand("mwp_cvar","MoodyWeatherProbe.CVarLine('%line')", "MWProbe: <cvar> [value] read or set a cvar")
 System.AddCCommand("mwp_set", "MoodyWeatherProbe.SetLine('%line')", "MWProbe: <profile> [blend] [force] [rebuild]")
 System.AddCCommand("mwp_watch", "MoodyWeatherProbe.Watch('%line')", "MWProbe: log game time + rain every [sec], 0 = off")
-log("geladen: mwp_dump, mwp_set, mwp_watch")
+log("geladen: mwp_dump, mwp_set, mwp_watch, mwp_cvar, mwp_hold")
