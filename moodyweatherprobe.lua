@@ -10,6 +10,8 @@
 --                                     defaults: blend 0, force 1, rebuild 1
 --   mwp_cvar <name> [value]           read a cvar, or set it (System.SetCVar) and read it back
 --   mwp_hold <profile> [every_h] [blend]  re-apply a profile every [every_h] game hours, 0 = off
+--   mwp_partial <A> <B> <C> [at] [blend_h] [blendC_h]  start a blend to C while A->B still runs
+--   mwp_shot [test|<game_min>|method|partial]  screenshots logged with time, phase and rain
 --   mwp_watch [sec]                   log game time, rain and clock state (paused, faked TOD,
 --                                     time ratio, time jumps) every [sec] real seconds, 0 = off
 -- Everything goes to kcd.log with the tag [MWProbe].
@@ -253,9 +255,161 @@ function P.CVarLine(line)
 	end
 end
 
+-- mwp_shot: screenshots for remote review (Saved Games\kingdomcome2\screenshots, or
+-- <game>\USER\ScreenShots). Every shot is logged with a number, game time, phase and rain, so the
+-- images can be matched to the log by order and file time.
+--   mwp_shot test        try both trigger methods 5 real s apart (check which one made a file)
+--   mwp_shot             one shot now
+--   mwp_shot <min>       a shot every <min> game minutes, 0 = off
+--   mwp_shot method <exec|cvar>   pick the trigger method (default exec)
+--   mwp_shot partial <0|1>        automatic shots during mwp_partial (default 1)
+P.shotMethod = P.shotMethod or "exec"
+if P.shotPartial == nil then P.shotPartial = true end
+P.shotCount = P.shotCount or 0
+
+local function realTime()
+	local ok, s = pcall(os.date, "%H:%M:%S")
+	return ok and s or "?"
+end
+
+-- `r_GetScreenShot 1` is a one-shot capture command (saves the next frame), not a setting.
+local function shoot(label, method)
+	method = method or P.shotMethod
+	local ok, err
+	if method == "cvar" then
+		ok, err = pcall(System.SetCVar, "r_GetScreenShot", 1)
+	else
+		ok, err = call(System.ExecuteCommand, "r_GetScreenShot 1")
+	end
+	P.shotCount = P.shotCount + 1
+	local d, h = gameTime()
+	log("shot #%d (%s) %s | ok=%s %s | echt %s | Tag %d %.2f h | Regen %.3f",
+		P.shotCount, method, label or "", tostring(ok), ok and "" or tostring(err), realTime(), d, h, rain())
+end
+P.shoot = shoot
+
+local function shotTick()
+	local st = P.shots
+	if not st then return end
+	local now = worldHours()
+	if now and (not st.lastAt or now - st.lastAt >= st.every or now < st.lastAt) then
+		st.lastAt = now
+		shoot("serie")
+	end
+	st.timer = Script.SetTimer(2000, shotTick)
+end
+
+function P.ShotLine(line)
+	local a = words(line)
+	local cmd = a[1]
+	if cmd == "test" then
+		shoot("test exec", "exec")
+		Script.SetTimer(5000, function() shoot("test cvar", "cvar") end)
+		return
+	elseif cmd == "method" then
+		if a[2] == "exec" or a[2] == "cvar" then P.shotMethod = a[2] end
+		log("shot Methode: %s", P.shotMethod)
+		return
+	elseif cmd == "partial" then
+		P.shotPartial = toBool(a[2], true)
+		log("shot bei mwp_partial: %s", tostring(P.shotPartial))
+		return
+	end
+	if P.shots then
+		if P.shots.timer then Script.KillTimer(P.shots.timer) end
+		P.shots = nil
+	end
+	local every = tonumber(cmd)
+	if not cmd then shoot("einzeln"); return end
+	if not every or every <= 0 then log("shot Serie aus"); return end
+	P.shots = { every = every / 60 }
+	P.shots.timer = Script.SetTimer(0, shotTick)
+	log("shot Serie an: alle %.0f Spielminuten (Methode %s)", every, P.shotMethod)
+end
+
+-- mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]   (spike 2.8: partial blends)
+-- Question: when a new blend starts while another one is still running, does the engine blend on
+-- from the mixed state (then the director could mix profiles freely), or does it jump first?
+--   1. A instantly (force + RebuildClouds), wait 0.1 game h
+--   2. blend A -> B over blend_h game hours
+--   3. after `at` of that blend, start a blend to C over blendC_h game hours
+--   4. log rain + phase every 5 real s until C has finished (+0.25 h)
+-- Watch the sky at step 3: a smooth turn = mixed state kept; a pop = it restarted from A or B.
+-- Turn the director off first (mw_off), it would re-apply its own profile.
+local function partialStop(why)
+	local pt = P.partial
+	if not pt then return end
+	if pt.timer then Script.KillTimer(pt.timer) end
+	P.partial = nil
+	log("partial ende (%s)", why)
+end
+
+local function partialBlend(name, hours, label)
+	local okB, eB = call(EnvironmentModule and EnvironmentModule.BlendTimeOfDay, name, hours * 3600, false)
+	local d, h = gameTime()
+	log("partial >>> %s: '%s' blend %.2f h ok=%s ret=%s | Tag %d %.2f h | Regen %.3f",
+		label, name, hours, tostring(okB), tostring(eB), d, h, rain())
+	if P.shotPartial then shoot("partial " .. label) end
+end
+
+local function partialTick()
+	local pt = P.partial
+	if not pt then return end
+	local now = worldHours()
+	if now then
+		if pt.phase == "A" and now - pt.t0 >= 0.1 then
+			pt.phase, pt.tB = "B", now
+			partialBlend(pt.B, pt.blend, "Blend A->B")
+		elseif pt.phase == "B" and now - pt.tB >= pt.at * pt.blend then
+			pt.phase, pt.tC = "C", now
+			partialBlend(pt.C, pt.blendC, string.format("Wechsel bei %.0f%% nach C", pt.at * 100))
+		elseif pt.phase == "C" and now - pt.tC >= pt.blendC + 0.25 then
+			partialStop("C fertig")
+			return
+		end
+		local prog = ""
+		if pt.phase == "B" then prog = string.format("A->B %3.0f%%", 100 * (now - pt.tB) / pt.blend)
+		elseif pt.phase == "C" then prog = string.format("->C %3.0f%%", 100 * (now - pt.tC) / pt.blendC) end
+		if P.shotPartial and (not pt.shotAt or now - pt.shotAt >= 0.1) then
+			pt.shotAt = now
+			shoot("partial " .. pt.phase .. " " .. prog)
+		end
+		local okA, amt = pcall(System.GetCVar, "wh_env_RainCurrentAmount")
+		local d, h = gameTime()
+		log("partial %s %s | Tag %d %.2f h | Regen %.3f | RainCurrentAmount %s",
+			pt.phase, prog, d, h, rain(), okA and tostring(amt) or "?")
+	end
+	pt.timer = Script.SetTimer(5000, partialTick)
+end
+
+function P.PartialLine(line)
+	local a = words(line)
+	partialStop("neu gestartet")
+	if not a[1] or a[1] == "0" or a[1] == "off" then
+		log("Nutzung: mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1], 0 = aus")
+		return
+	end
+	if not a[3] then log("Nutzung: mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]"); return end
+	for i = 1, 3 do
+		if not KNOWN[a[i]] then log("FEHLER: '%s' ist kein bekanntes Profil", a[i]); return end
+	end
+	local now = worldHours()
+	if not now then log("FEHLER: keine Spielzeit"); return end
+	P.partial = { A = a[1], B = a[2], C = a[3], at = toNum(a[4], 0.5), blend = toNum(a[5], 1),
+		blendC = toNum(a[6], 1), phase = "A", t0 = now }
+	local em = EnvironmentModule
+	local okS = call(em and em.BlendTimeOfDay, a[1], 0, true)
+	call(em and em.RebuildClouds)
+	log("partial start: A '%s' sofort (ok=%s), dann A->B '%s' %.2f h, bei %.0f%% nach C '%s' %.2f h | %s",
+		a[1], tostring(okS), a[2], P.partial.blend, P.partial.at * 100, a[3], P.partial.blendC, clockState())
+	P.partial.timer = Script.SetTimer(5000, partialTick)
+end
+
+System.AddCCommand("mwp_shot", "MoodyWeatherProbe.ShotLine('%line')", "MWProbe: [test|<game_min>|method exec|cvar|partial 0|1] screenshots, 0 = off")
+System.AddCCommand("mwp_partial", "MoodyWeatherProbe.PartialLine('%line')", "MWProbe: <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1] partial blend spike, 0 = off")
 System.AddCCommand("mwp_dump", "MoodyWeatherProbe.Dump()", "MWProbe: EnvironmentModule/Calendar API + weather cvars")
 System.AddCCommand("mwp_hold", "MoodyWeatherProbe.HoldLine('%line')", "MWProbe: <profile> [every_h=1] [blend=3600] re-apply a profile, 0 = off")
 System.AddCCommand("mwp_cvar","MoodyWeatherProbe.CVarLine('%line')", "MWProbe: <cvar> [value] read or set a cvar")
 System.AddCCommand("mwp_set", "MoodyWeatherProbe.SetLine('%line')", "MWProbe: <profile> [blend] [force] [rebuild]")
 System.AddCCommand("mwp_watch", "MoodyWeatherProbe.Watch('%line')", "MWProbe: log game time + rain every [sec], 0 = off")
-log("geladen: mwp_dump, mwp_set, mwp_watch, mwp_cvar, mwp_hold")
+log("geladen: mwp_dump, mwp_set, mwp_watch, mwp_cvar, mwp_hold, mwp_partial, mwp_shot")
