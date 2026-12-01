@@ -15,6 +15,7 @@
 --   mwp_watch [sec]                   log game time, rain and clock state (paused, faked TOD,
 --                                     time ratio, time jumps) every [sec] real seconds, 0 = off
 --   mwp_rain <value|off|steps> [..]   rain override spike (wh_env_RainIntensityOverride)
+--   mwp_look [snap|mark|diff|reset]   look cvars vs. graphics menu (spike 0.2)
 -- Everything goes to kcd.log with the tag [MWProbe].
 
 MoodyWeatherProbe = MoodyWeatherProbe or {}
@@ -516,7 +517,98 @@ function P.RainLine(line)
 	P.rain.timer = Script.SetTimer(0, rainTick)
 end
 
-System.AddCCommand("mwp_rain", "MoodyWeatherProbe.RainLine('%line')", "MWProbe: <value> [ramp_min] | off | steps [hold_s] rain override spike")
+-- mwp_look (spike 0.2: what do the graphics menu and presets reset?)
+-- The menu presets (Engine.pak Config/CVarGroups/sys_spec_*.cfg) only list quality cvars; this
+-- checks in game whether a menu change also touches the look cvars the atmosphere module would
+-- write. QUALITY cvars are only read (to see that the menu did change something), never written.
+--   mwp_look            log every cvar (snapshot); missing ones show as "?"
+--   mwp_look mark       write each LOOK_MARK cvar to its value at the first mark x 1.1 (remembered)
+--   mwp_look diff       compare with the remembered base and marks: kept / reset to base / other
+--   mwp_look reset      write the remembered base values back
+local LOOK_MARK = {
+	"e_svoTI_SkyColorMultiplier", "e_svoTI_Saturation", "e_svoTI_DiffuseAmplifier",
+	"e_svoTI_SpecularAmplifier", "e_svoTI_InjectionMultiplier", "e_svoTI_PropagationBooster",
+	"e_svoTI_Troposphere_Brightness", "e_WindBendingStrength",
+}
+local LOOK_READ = {
+	"e_svoTI_Active", "e_svoTI_IntegrationMode", "e_svoTI_DiffuseBias", "e_svoTI_SkyLightBottomMultiplier",
+	"e_svoTI_PointLightsMultiplier", "e_svoTI_Troposphere_Active", "e_svoTI_Troposphere_Density",
+	"e_svoTI_Troposphere_Ground_Height", "e_Wind", "wh_env_RainIntensityOverride",
+}
+local QUALITY = {
+	"sys_spec", "sys_spec_GlobalIllumination", "sys_spec_VolumetricEffects", "e_svoTI_LowSpecMode",
+	"e_svoTI_Reflect_Vox_Max", "e_svoTI_ConeMaxLength", "e_svoTI_NumberOfBounces",
+	"r_VolumetricFogTexDepth", "r_VolumetricFogSample", "r_VolumetricFogShadow", "r_VolumetricClouds",
+}
+
+local function cvarRead(name)
+	local ok, v = pcall(System.GetCVar, name)
+	if not ok or v == nil then return nil, "?" end
+	return tonumber(v), tostring(v)
+end
+
+local function lookSnap(tag)
+	for _, group in ipairs({ { "look*", LOOK_MARK }, { "look", LOOK_READ }, { "quality", QUALITY } }) do
+		local parts = {}
+		for _, n in ipairs(group[2]) do
+			local _, s = cvarRead(n)
+			parts[#parts + 1] = n .. "=" .. s
+		end
+		log("look %s [%s] %s", tag, group[1], table.concat(parts, " "))
+	end
+end
+
+function P.LookLine(line)
+	local cmd = words(line)[1]
+	P.lookBase = P.lookBase or {}
+	P.lookMark = P.lookMark or {}
+	if cmd == nil or cmd == "" or cmd == "snap" then
+		lookSnap("snapshot")
+	elseif cmd == "mark" then
+		for _, n in ipairs(LOOK_MARK) do
+			local v = cvarRead(n)
+			if v then
+				if P.lookBase[n] == nil then P.lookBase[n] = v end
+				local m = P.lookBase[n] * 1.1
+				if m == 0 then m = 0.05 end
+				local okS, eS = pcall(System.SetCVar, n, m)
+				local back, s = cvarRead(n)
+				local written = back and math.abs(back - m) < 0.0005
+				P.lookMark[n] = written and back or nil
+				log("look mark %s: base %s -> %.4f | ok=%s ret=%s | read-back %s%s", n, tostring(P.lookBase[n]), m,
+					tostring(okS), tostring(eS), s, written and "" or "  WARNING not written (cheat-protected?)")
+			else
+				log("look mark %s: missing, skipped", n)
+			end
+		end
+	elseif cmd == "diff" then
+		local kept, reset, other = 0, 0, 0
+		for _, n in ipairs(LOOK_MARK) do
+			local v, s = cvarRead(n)
+			local b, m = P.lookBase[n], P.lookMark[n]
+			local state
+			if m == nil then state = "not marked"
+			elseif v and math.abs(v - m) < 0.0005 then state = "kept (mark)"; kept = kept + 1
+			elseif v and b and math.abs(v - b) < 0.0005 then state = "RESET to base"; reset = reset + 1
+			else state = "OTHER value"; other = other + 1 end
+			log("look diff %s = %s (base %s, mark %s): %s", n, s, tostring(b), tostring(m), state)
+		end
+		log("look diff: %d kept, %d reset to base, %d other", kept, reset, other)
+		lookSnap("now")
+	elseif cmd == "reset" then
+		for n, b in pairs(P.lookBase) do
+			local okS = pcall(System.SetCVar, n, b)
+			local _, s = cvarRead(n)
+			log("look reset %s -> %s (ok=%s, read-back %s)", n, tostring(b), tostring(okS), s)
+		end
+		P.lookMark = {}
+	else
+		log("Usage: mwp_look [snap|mark|diff|reset]")
+	end
+end
+
+System.AddCCommand("mwp_look", "MoodyWeatherProbe.LookLine('%line')", "MWProbe: [snap|mark|diff|reset] look cvars vs. graphics menu (spike 0.2)")
+System.AddCCommand("mwp_rain","MoodyWeatherProbe.RainLine('%line')", "MWProbe: <value> [ramp_min] | off | steps [hold_s] rain override spike")
 System.AddCCommand("mwp_shot","MoodyWeatherProbe.ShotLine('%line')", "MWProbe: [test|<game_min>|method exec|cvar|partial 0|1] screenshots, 0 = off")
 System.AddCCommand("mwp_partial", "MoodyWeatherProbe.PartialLine('%line')", "MWProbe: <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1] partial blend spike, 0 = off")
 System.AddCCommand("mwp_dump", "MoodyWeatherProbe.Dump()", "MWProbe: EnvironmentModule/Calendar API + weather cvars")
@@ -524,4 +616,4 @@ System.AddCCommand("mwp_hold", "MoodyWeatherProbe.HoldLine('%line')", "MWProbe: 
 System.AddCCommand("mwp_cvar","MoodyWeatherProbe.CVarLine('%line')", "MWProbe: <cvar> [value] read or set a cvar")
 System.AddCCommand("mwp_set", "MoodyWeatherProbe.SetLine('%line')", "MWProbe: <profile> [blend] [force] [rebuild]")
 System.AddCCommand("mwp_watch", "MoodyWeatherProbe.Watch('%line')", "MWProbe: log game time + rain every [sec], 0 = off")
-log("loaded: mwp_dump, mwp_set, mwp_watch, mwp_cvar, mwp_hold, mwp_partial, mwp_shot, mwp_rain")
+log("loaded: mwp_dump, mwp_set, mwp_watch, mwp_cvar, mwp_hold, mwp_partial, mwp_shot, mwp_rain, mwp_look")
