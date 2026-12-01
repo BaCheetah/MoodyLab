@@ -262,12 +262,15 @@ end
 -- <game>\USER\ScreenShots). Every shot is logged with a number, game time, phase and rain, so the
 -- images can be matched to the log by order and file time.
 --   mwp_shot test        try both trigger methods 5 real s apart (check which one made a file)
---   mwp_shot             one shot now
---   mwp_shot <min>       a shot every <min> game minutes, 0 = off
+--   mwp_shot             one shot after the delay (time to close the console)
+--   mwp_shot now         one shot at once
+--   mwp_shot <min>       a shot every <min> game minutes (first one after the delay), 0 = off
+--   mwp_shot delay <s>   real seconds before a typed shot / test / series start (default 5)
 --   mwp_shot method <exec|cvar>   pick the trigger method (default exec)
 --   mwp_shot partial <0|1>        automatic shots during mwp_partial (default 1)
 P.shotMethod = P.shotMethod or "exec"
 if P.shotPartial == nil then P.shotPartial = true end
+P.shotDelay = P.shotDelay or 5
 P.shotCount = P.shotCount or 0
 
 local function realTime()
@@ -305,9 +308,18 @@ end
 function P.ShotLine(line)
 	local a = words(line)
 	local cmd = a[1]
+	local delayMs = math.floor(P.shotDelay * 1000)
 	if cmd == "test" then
-		shoot("test exec", "exec")
-		Script.SetTimer(5000, function() shoot("test cvar", "cvar") end)
+		log("shot test in %.0f s: Konsole schliessen", P.shotDelay)
+		Script.SetTimer(delayMs, function() shoot("test exec", "exec") end)
+		Script.SetTimer(delayMs + 5000, function() shoot("test cvar", "cvar") end)
+		return
+	elseif cmd == "now" then
+		shoot("sofort")
+		return
+	elseif cmd == "delay" then
+		P.shotDelay = math.max(0, toNum(a[2], P.shotDelay))
+		log("shot Verzoegerung: %.0f s", P.shotDelay)
 		return
 	elseif cmd == "method" then
 		if a[2] == "exec" or a[2] == "cvar" then P.shotMethod = a[2] end
@@ -323,11 +335,16 @@ function P.ShotLine(line)
 		P.shots = nil
 	end
 	local every = tonumber(cmd)
-	if not cmd then shoot("einzeln"); return end
+	if not cmd then
+		log("shot in %.0f s: Konsole schliessen", P.shotDelay)
+		Script.SetTimer(delayMs, function() shoot("einzeln") end)
+		return
+	end
 	if not every or every <= 0 then log("shot Serie aus"); return end
 	P.shots = { every = every / 60 }
-	P.shots.timer = Script.SetTimer(0, shotTick)
-	log("shot Serie an: alle %.0f Spielminuten (Methode %s)", every, P.shotMethod)
+	P.shots.timer = Script.SetTimer(delayMs, shotTick)
+	log("shot Serie an: alle %.0f Spielminuten (Methode %s), erster in %.0f s: Konsole schliessen",
+		every, P.shotMethod, P.shotDelay)
 end
 
 -- mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]   (spike 2.8: partial blends)
@@ -688,7 +705,7 @@ end
 
 System.AddCCommand("mwp_look", "MoodyWeatherProbe.LookLine('%line')", "MWProbe: [snap|mark|diff|reset] look cvars vs. graphics menu (spike 0.2)")
 System.AddCCommand("mwp_rain","MoodyWeatherProbe.RainLine('%line')", "MWProbe: <value> [ramp_min] | off | steps [hold_s] rain override spike")
-System.AddCCommand("mwp_shot","MoodyWeatherProbe.ShotLine('%line')", "MWProbe: [test|<game_min>|method exec|cvar|partial 0|1] screenshots, 0 = off")
+System.AddCCommand("mwp_shot","MoodyWeatherProbe.ShotLine('%line')", "MWProbe: [now|test|<game_min>|delay <s>|method exec|cvar|partial 0|1] screenshots after a delay (default 5 s), 0 = off")
 System.AddCCommand("mwp_partial", "MoodyWeatherProbe.PartialLine('%line')", "MWProbe: <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1] partial blend spike, 0 = off")
 System.AddCCommand("mwp_dump", "MoodyWeatherProbe.Dump()", "MWProbe: EnvironmentModule/Calendar API + weather cvars")
 System.AddCCommand("mwp_hold", "MoodyWeatherProbe.HoldLine('%line')", "MWProbe: <profile> [every_h=1] [blend=3600] re-apply a profile, 0 = off")
