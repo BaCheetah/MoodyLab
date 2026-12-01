@@ -14,6 +14,7 @@
 --   mwp_shot [test|<game_min>|method|partial]  screenshots logged with time, phase and rain
 --   mwp_watch [sec]                   log game time, rain and clock state (paused, faked TOD,
 --                                     time ratio, time jumps) every [sec] real seconds, 0 = off
+--   mwp_rain <value|off|steps> [..]   rain override spike (wh_env_RainIntensityOverride)
 -- Everything goes to kcd.log with the tag [MWProbe].
 
 MoodyWeatherProbe = MoodyWeatherProbe or {}
@@ -405,11 +406,119 @@ function P.PartialLine(line)
 	P.partial.timer = Script.SetTimer(5000, partialTick)
 end
 
-System.AddCCommand("mwp_shot", "MoodyWeatherProbe.ShotLine('%line')", "MWProbe: [test|<game_min>|method exec|cvar|partial 0|1] screenshots, 0 = off")
+-- mwp_rain (spike 0.4: wh_env_RainIntensityOverride, -1 = off)
+-- Questions: (a) does GetRainIntensity() report the override? (b) do rain visuals, sound, MoodyRain
+-- and wet surfaces follow small values (0.03-0.1)? (c) what happens when the weather sets rain while
+-- the override is on? (d) does the override replace or add to engine rain?
+--   mwp_rain <value> [ramp_min=0]   set the override, optionally ramped over <ramp_min> game minutes
+--   mwp_rain off                    back to -1 at once, keep logging for 2 real minutes (decay)
+--   mwp_rain steps [hold_s=45]      0.03, 0.06, 0.1, 0.2, 0.35, off; each held <hold_s> real s,
+--                                   a screenshot 15 s into every step
+-- Every 5 real s: target, cvar read-back, GetRainIntensity, RainCurrentAmount, game time.
+-- Turn the director off first (mw_off) so it does not change the profile mid-test.
+local RAIN_CVAR = "wh_env_RainIntensityOverride"
+local RAIN_STEPS = { 0.03, 0.06, 0.1, 0.2, 0.35 }
+local RAIN_TAIL_TICKS = 24 -- 2 real minutes of logging after "off"
+
+local function rainCVar()
+	local ok, v = pcall(System.GetCVar, RAIN_CVAR)
+	return ok and tonumber(v) or nil, ok and tostring(v) or "?"
+end
+
+local function rainWrite(value)
+	local okS, eS = pcall(System.SetCVar, RAIN_CVAR, value)
+	local n, s = rainCVar()
+	if not okS or not n or math.abs(n - value) > 0.0005 then
+		log("rain: WARNING SetCVar(%s, %.3f) ok=%s ret=%s, read-back %s", RAIN_CVAR, value, tostring(okS), tostring(eS), s)
+	end
+	P.rainLast = value
+end
+
+local function rainStop(why)
+	local rn = P.rain
+	if not rn then return end
+	if rn.timer then Script.KillTimer(rn.timer) end
+	P.rain = nil
+	if why then log("rain: monitor stopped (%s)", why) end
+end
+
+local function rainTick()
+	local rn = P.rain
+	if not rn then return end
+	rn.timer = nil
+	local now = worldHours()
+	local label
+	if rn.steps then
+		local elapsed = (rn.ticks or 0) * 5
+		local i = math.floor(elapsed / rn.hold) + 1
+		if i ~= rn.stepIndex then
+			rn.stepIndex, rn.shotDone = i, false
+			if i <= #RAIN_STEPS then
+				rainWrite(RAIN_STEPS[i])
+				log("rain: step %d/%d -> %.3f", i, #RAIN_STEPS, RAIN_STEPS[i])
+			elseif i == #RAIN_STEPS + 1 then
+				rainWrite(-1)
+				log("rain: steps done -> off (-1), logging the decay")
+			end
+		end
+		if not rn.shotDone and elapsed - (i - 1) * rn.hold >= 15 then
+			rn.shotDone = true
+			shoot(i <= #RAIN_STEPS and string.format("rain step %.3f", RAIN_STEPS[i]) or "rain off")
+		end
+		if i > #RAIN_STEPS + 1 then rainStop("steps finished"); return end
+		label = i <= #RAIN_STEPS and string.format("step %.3f", RAIN_STEPS[i]) or "off (decay)"
+	elseif rn.tail then
+		rn.tail = rn.tail - 1
+		if rn.tail <= 0 then rainStop("decay logged"); return end
+		label = "off (decay)"
+	elseif rn.to then
+		local v = rn.to
+		if rn.dur > 0 and now then v = rn.from + (rn.to - rn.from) * math.min(1, math.max(0, (now - rn.t0) / rn.dur)) end
+		if not P.rainLast or math.abs(v - P.rainLast) >= 0.001 then rainWrite(v) end
+		label = string.format("target %.3f", v)
+	end
+	rn.ticks = (rn.ticks or 0) + 1
+	local _, cv = rainCVar()
+	local okA, amt = pcall(System.GetCVar, "wh_env_RainCurrentAmount")
+	local d, h = gameTime()
+	log("rain %s | cvar %s | GetRainIntensity %.3f | RainCurrentAmount %s | day %d %.2f h",
+		label or "?", cv, rain(), okA and tostring(amt) or "?", d, h)
+	rn.timer = Script.SetTimer(5000, rainTick)
+end
+
+function P.RainLine(line)
+	local a = words(line)
+	local cmd = a[1]
+	rainStop()
+	local _, before = rainCVar()
+	if cmd == "steps" then
+		P.rain = { steps = true, hold = math.max(20, toNum(a[2], 45)) }
+		log("rain: steps %s, %.0f real s each (cvar before %s, rain %.3f) | %s",
+			"0.03 0.06 0.1 0.2 0.35 off", P.rain.hold, before, rain(), clockState())
+	elseif cmd == "off" or cmd == "-1" then
+		rainWrite(-1)
+		P.rain = { tail = RAIN_TAIL_TICKS }
+		log("rain: off (-1, was %s), logging the decay for 2 real minutes", before)
+	elseif tonumber(cmd) then
+		local to = tonumber(cmd)
+		local cur = tonumber(before)
+		local from = (cur and cur >= 0) and cur or math.max(0, rain())
+		P.rain = { to = to, from = from, dur = toNum(a[2], 0) / 60, t0 = worldHours() }
+		log("rain: override %.3f -> %.3f over %.0f game min (cvar before %s, rain %.3f) | %s",
+			from, to, P.rain.dur * 60, before, rain(), clockState())
+	else
+		log("Usage: mwp_rain <value> [ramp_min=0] | off | steps [hold_s=45]  (cvar now %s, rain %.3f)", before, rain())
+		return
+	end
+	P.rain.timer = Script.SetTimer(0, rainTick)
+end
+
+System.AddCCommand("mwp_rain", "MoodyWeatherProbe.RainLine('%line')", "MWProbe: <value> [ramp_min] | off | steps [hold_s] rain override spike")
+System.AddCCommand("mwp_shot","MoodyWeatherProbe.ShotLine('%line')", "MWProbe: [test|<game_min>|method exec|cvar|partial 0|1] screenshots, 0 = off")
 System.AddCCommand("mwp_partial", "MoodyWeatherProbe.PartialLine('%line')", "MWProbe: <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1] partial blend spike, 0 = off")
 System.AddCCommand("mwp_dump", "MoodyWeatherProbe.Dump()", "MWProbe: EnvironmentModule/Calendar API + weather cvars")
 System.AddCCommand("mwp_hold", "MoodyWeatherProbe.HoldLine('%line')", "MWProbe: <profile> [every_h=1] [blend=3600] re-apply a profile, 0 = off")
 System.AddCCommand("mwp_cvar","MoodyWeatherProbe.CVarLine('%line')", "MWProbe: <cvar> [value] read or set a cvar")
 System.AddCCommand("mwp_set", "MoodyWeatherProbe.SetLine('%line')", "MWProbe: <profile> [blend] [force] [rebuild]")
 System.AddCCommand("mwp_watch", "MoodyWeatherProbe.Watch('%line')", "MWProbe: log game time + rain every [sec], 0 = off")
-log("loaded: mwp_dump, mwp_set, mwp_watch, mwp_cvar, mwp_hold, mwp_partial, mwp_shot")
+log("loaded: mwp_dump, mwp_set, mwp_watch, mwp_cvar, mwp_hold, mwp_partial, mwp_shot, mwp_rain")
