@@ -412,12 +412,13 @@ end
 -- the override is on? (d) does the override replace or add to engine rain?
 --   mwp_rain <value> [ramp_min=0]   set the override, optionally ramped over <ramp_min> game minutes
 --   mwp_rain off                    back to -1 at once, keep logging for 2 real minutes (decay)
---   mwp_rain steps [hold_s=45]      0.03, 0.06, 0.1, 0.2, 0.35, off; each held <hold_s> real s,
+--   mwp_rain steps [hold_s=45]      RAIN_STEPS, then off; each held <hold_s> real s,
 --                                   a screenshot 15 s into every step
 -- Every 5 real s: target, cvar read-back, GetRainIntensity, RainCurrentAmount, game time.
 -- Turn the director off first (mw_off) so it does not change the profile mid-test.
 local RAIN_CVAR = "wh_env_RainIntensityOverride"
-local RAIN_STEPS = { 0.03, 0.06, 0.1, 0.2, 0.35 }
+-- first run: 0.03 already showed light rain at once, so the low end is probed finer
+local RAIN_STEPS = { 0.005, 0.01, 0.02, 0.03, 0.1, 0.35 }
 local RAIN_TAIL_TICKS = 24 -- 2 real minutes of logging after "off"
 
 local function rainCVar()
@@ -493,8 +494,10 @@ function P.RainLine(line)
 	local _, before = rainCVar()
 	if cmd == "steps" then
 		P.rain = { steps = true, hold = math.max(20, toNum(a[2], 45)) }
-		log("rain: steps %s, %.0f real s each (cvar before %s, rain %.3f) | %s",
-			"0.03 0.06 0.1 0.2 0.35 off", P.rain.hold, before, rain(), clockState())
+		local list = {}
+		for i, v in ipairs(RAIN_STEPS) do list[i] = tostring(v) end
+		log("rain: steps %s off, %.0f real s each (cvar before %s, rain %.3f) | %s",
+			table.concat(list, " "), P.rain.hold, before, rain(), clockState())
 	elseif cmd == "off" or cmd == "-1" then
 		rainWrite(-1)
 		P.rain = { tail = RAIN_TAIL_TICKS }
