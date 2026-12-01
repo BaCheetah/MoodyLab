@@ -16,6 +16,7 @@
 --                                     time ratio, time jumps) every [sec] real seconds, 0 = off
 --   mwp_rain <value|off|steps> [..]   rain override spike (wh_env_RainIntensityOverride)
 --   mwp_look [snap|mark|diff|reset]   look cvars vs. graphics menu (spike 0.2)
+--   mwp_snd list|play|stop|rtpc|rtpcp  drizzle sound spike: vanilla ATL triggers on the player, RTPCs
 -- Everything goes to kcd.log with the tag [MWProbe].
 
 MoodyWeatherProbe = MoodyWeatherProbe or {}
@@ -695,3 +696,147 @@ System.AddCCommand("mwp_cvar","MoodyWeatherProbe.CVarLine('%line')", "MWProbe: <
 System.AddCCommand("mwp_set", "MoodyWeatherProbe.SetLine('%line')", "MWProbe: <profile> [blend] [force] [rebuild]")
 System.AddCCommand("mwp_watch", "MoodyWeatherProbe.Watch('%line')", "MWProbe: log game time + rain every [sec], 0 = off")
 log("loaded: mwp_dump, mwp_set, mwp_watch, mwp_cvar, mwp_hold, mwp_partial, mwp_shot, mwp_rain, mwp_look")
+
+-- mwp_snd: drizzle sound spike (FMOD events behind ATL triggers; can a drizzle get its own sound?).
+--   mwp_snd list                        resolve candidate trigger / RTPC ids, player + aux proxy
+--   mwp_snd play <trigger>              execute an ATL trigger on the player (follows the player)
+--   mwp_snd stop [trigger]              stop one or all triggers started with play
+--   mwp_snd rtpc <name> <v> [hold_s]    global RTPC (Sound.SetAudioRtpcValue); hold = re-set every 0.5 s
+--   mwp_snd rtpcp <name> <v> [hold_s]   RTPC on the player's audio proxy (for triggers started with play)
+--   mwp_snd occl Ignore|SingleRay|MultiRay  obstruction/occlusion ray mode of the player's audio proxy
+--   mwp_snd offset <x> <y> <z>          move the player's audio proxy (entity space, metres)
+-- Trigger / RTPC names: Data\IPL_GameData.pak -> Libs/GameAudio/*.xml.
+do
+	local P = MoodyWeatherProbe
+	local function slog(fmt, ...)
+		local ok, msg = pcall(string.format, fmt, ...)
+		System.LogAlways("[MWProbe] " .. (ok and msg or tostring(fmt)))
+	end
+	local function scall(fn, ...)
+		if type(fn) ~= "function" then return false, "missing" end
+		return pcall(fn, ...)
+	end
+	local function swords(line)
+		local out = {}
+		for w in tostring(line or ""):gsub('"', ""):gmatch("[^%s]+") do
+			if not w:match("^%%") then out[#out + 1] = w end
+		end
+		return out
+	end
+
+	local CANDIDATES = {
+		"rain", "cin_rain_general", "cin_rain_monastery_low", "cin_rain_monastery_med",
+		"cin_rain_monasteryroom_low", "a_l_rain_inside_tent", "a_l_rain_inside_barn",
+		"a_l_cave_dripping", "f_water_drops", "cin_m4890k_bgL_rainlight_01",
+		"cin_m4890k_bgL_dripping_01", "cin_m4860_Bg_Lst_rain_03", "cin_m4870k_bg_stL_rain_01",
+		"cin_m0250t_rainA_01", "cin_s9055r_rainDropsST_01",
+	}
+
+	local function sPlayer()
+		local p = player or g_localActor
+		if p == nil and System.GetEntityByName then p = System.GetEntityByName("dude") end
+		return p
+	end
+	local function sProxy(p)
+		local ok, id = scall(p and p.GetDefaultAuxAudioProxyID, p)
+		return ok and id or nil
+	end
+
+	P.snd = P.snd or { playing = {} }
+
+	local function rtpcSet(name, value, onPlayer)
+		local okId, id = scall(Sound and Sound.GetAudioRtpcID, name)
+		if not okId or id == nil then return false, "unknown rtpc" end
+		if onPlayer then
+			local p = sPlayer()
+			return scall(p and p.SetAudioRtpcValue, p, id, value, sProxy(p))
+		end
+		return scall(Sound.SetAudioRtpcValue, id, value)
+	end
+
+	local function holdStop()
+		local h = P.snd.hold
+		if h and h.timer then Script.KillTimer(h.timer) end
+		P.snd.hold = nil
+	end
+
+	local function holdTick()
+		local h = P.snd.hold
+		if not h then return end
+		rtpcSet(h.name, h.value, h.onPlayer)
+		h.left = h.left - 0.5
+		if h.left <= 0 then
+			slog("snd rtpc %s hold ended (%.2f)", h.name, h.value)
+			P.snd.hold = nil
+			return
+		end
+		h.timer = Script.SetTimer(500, holdTick)
+	end
+
+	function P.SndLine(line)
+		local a = swords(line)
+		local cmd = (a[1] or ""):lower()
+		if cmd == "list" then
+			for _, n in ipairs(CANDIDATES) do
+				local ok, id = scall(Sound and Sound.GetAudioTriggerID, n)
+				slog("snd trigger %-32s id %s", n, ok and tostring(id) or "error")
+			end
+			for _, n in ipairs({ "rain_intensity", "rain_probability", "puddles_amount", "wind_velocity", "daytime" }) do
+				local ok, id = scall(Sound and Sound.GetAudioRtpcID, n)
+				slog("snd rtpc %-20s id %s", n, ok and tostring(id) or "error")
+			end
+			local p = sPlayer()
+			slog("snd player %s, aux proxy %s", tostring(p and p.GetName and p:GetName() or p), tostring(sProxy(p)))
+		elseif cmd == "play" and a[2] then
+			local okId, id = scall(Sound and Sound.GetAudioTriggerID, a[2])
+			if not okId or id == nil then slog("snd play %s: unknown trigger", a[2]); return end
+			local p = sPlayer()
+			local ok, err = scall(p and p.ExecuteAudioTrigger, p, id, sProxy(p))
+			if ok then P.snd.playing[a[2]] = id end
+			slog("snd play %s (id %s) on player: %s", a[2], tostring(id), ok and "ok" or tostring(err))
+		elseif cmd == "stop" then
+			local p = sPlayer()
+			for n, id in pairs(P.snd.playing) do
+				if not a[2] or a[2] == n then
+					local ok, err = scall(p and p.StopAudioTrigger, p, id, sProxy(p))
+					slog("snd stop %s: %s", n, ok and "ok" or tostring(err))
+					P.snd.playing[n] = nil
+				end
+			end
+		elseif (cmd == "rtpc" or cmd == "rtpcp") and a[2] and tonumber(a[3]) then
+			holdStop()
+			local onPlayer = cmd == "rtpcp"
+			local v = tonumber(a[3])
+			local ok, err = rtpcSet(a[2], v, onPlayer)
+			slog("snd rtpc (%s) %s = %s: %s", onPlayer and "player" or "global", a[2], a[3], ok and "ok" or tostring(err))
+			local hold = tonumber(a[4]) or 0
+			if ok and hold > 0 then
+				P.snd.hold = { name = a[2], value = v, onPlayer = onPlayer, left = hold }
+				P.snd.hold.timer = Script.SetTimer(500, holdTick)
+				slog("snd rtpc %s held for %.0f s (re-set every 0.5 s)", a[2], hold)
+			end
+		elseif cmd == "occl" and a[2] then
+			-- obstruction/occlusion ray mode of the player's aux proxy: Ignore | SingleRay | MultiRay
+			local okS, sw = scall(Sound and Sound.GetAudioSwitchID, "ObstrOcclCalcType")
+			local okT, st = scall(Sound and Sound.GetAudioSwitchStateID, sw, a[2])
+			local p = sPlayer()
+			local ok, err = false, "no switch/state"
+			if okS and okT and sw ~= nil and st ~= nil then
+				ok, err = scall(p and p.SetAudioSwitchState, p, sw, st, sProxy(p))
+			end
+			slog("snd occl %s on player proxy: %s", a[2], ok and "ok" or tostring(err))
+		elseif cmd == "offset" and tonumber(a[2]) and tonumber(a[3]) and tonumber(a[4]) then
+			-- move the player's aux proxy (metres, entity space), e.g. 0 0 1.7 = head height
+			local p = sPlayer()
+			local v = { x = tonumber(a[2]), y = tonumber(a[3]), z = tonumber(a[4]) }
+			local ok, err = scall(p and p.SetAudioProxyOffset, p, v, sProxy(p))
+			slog("snd offset %.2f %.2f %.2f on player proxy: %s", v.x, v.y, v.z, ok and "ok" or tostring(err))
+		else
+			slog("Usage: mwp_snd list | play <trigger> | stop [trigger] | rtpc <name> <v> [hold_s] | rtpcp <name> <v> [hold_s] | occl Ignore|SingleRay|MultiRay | offset <x> <y> <z>")
+		end
+	end
+
+	System.AddCCommand("mwp_snd", "MoodyWeatherProbe.SndLine('%line')",
+		"MWProbe: list | play <trigger> | stop [trigger] | rtpc|rtpcp <name> <value> [hold_s] drizzle sound spike")
+	slog("loaded: mwp_snd")
+end
