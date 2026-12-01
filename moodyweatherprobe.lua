@@ -525,6 +525,9 @@ end
 --   mwp_look mark       write each LOOK_MARK cvar to its value at the first mark x 1.1 (remembered)
 --   mwp_look diff       compare with the remembered base and marks: kept / reset to base / other
 --   mwp_look reset      write the remembered base values back
+--   mwp_look watch [sec=2]   log every change of look, quality and cutscene cvars (spike 0.3), 0 = off
+--   mwp_look series <cvar> <v1> [v2 ..]   base, then each value for 8 real s with a screenshot at 5 s,
+--                       then the base again (look checks)
 local LOOK_MARK = {
 	"e_svoTI_SkyColorMultiplier", "e_svoTI_Saturation", "e_svoTI_DiffuseAmplifier",
 	"e_svoTI_SpecularAmplifier", "e_svoTI_InjectionMultiplier", "e_svoTI_PropagationBooster",
@@ -541,10 +544,60 @@ local QUALITY = {
 	"r_VolumetricFogTexDepth", "r_VolumetricFogSample", "r_VolumetricFogShadow", "r_VolumetricClouds",
 }
 
+-- cvars Config/CVarOverrides/Cutscene.cfg sets (spike 0.3: does a cutscene show up in them?)
+local CUTSCENE = {
+	"sys_MaxFPS", "r_ShadowPoolBudgetPerFrameWH", "wh_ca_ClothBudgetMaxFramesToSkip", "ca_AnimationLODs",
+	"e_SkipInFrustumOptimizationWH", "r_ShadowCastingLightsBudgetWH",
+}
+
 local function cvarRead(name)
 	local ok, v = pcall(System.GetCVar, name)
 	if not ok or v == nil then return nil, "?" end
 	return tonumber(v), tostring(v)
+end
+
+-- mwp_look watch [sec=2]: log every change of the look, quality and cutscene cvars (spike 0.3)
+local function lookWatchTick()
+	local w = P.lookWatch
+	if not w then return end
+	w.timer = nil
+	local d, h = gameTime()
+	for _, list in ipairs({ LOOK_MARK, LOOK_READ, QUALITY, CUTSCENE }) do
+		for _, n in ipairs(list) do
+			local _, s = cvarRead(n)
+			if w.last[n] ~= nil and w.last[n] ~= s then
+				log("look watch day %d %.2f h | %s %s -> %s | rain %.3f | %s", d, h, n, w.last[n], s, rain(), clockState())
+			end
+			w.last[n] = s
+		end
+	end
+	w.timer = Script.SetTimer(w.sec * 1000, lookWatchTick)
+end
+
+-- mwp_look series <cvar> <v1> [v2 ..]: hold each value 8 real s, screenshot after 5 s, then
+-- restore the value from before the series (look checks such as the sign of SkyColorMultiplier)
+local function lookSeriesTick()
+	local sr = P.lookSeries
+	if not sr then return end
+	sr.timer = nil
+	sr.t = sr.t + 1
+	local i = math.floor(sr.t / 8) + 1 -- 1 s ticks, 8 s per value
+	if i > #sr.values then
+		pcall(System.SetCVar, sr.name, sr.orig)
+		local _, s = cvarRead(sr.name)
+		log("look series %s done, restored %s (read-back %s)", sr.name, tostring(sr.orig), s)
+		P.lookSeries = nil
+		return
+	end
+	local v = sr.values[i]
+	if sr.t % 8 == 0 then
+		pcall(System.SetCVar, sr.name, v)
+		local _, s = cvarRead(sr.name)
+		log("look series %s step %d/%d = %s (read-back %s)", sr.name, i, #sr.values, tostring(v), s)
+	elseif sr.t % 8 == 5 then
+		shoot(string.format("series %s = %s", sr.name, tostring(v)))
+	end
+	sr.timer = Script.SetTimer(1000, lookSeriesTick)
 end
 
 local function lookSnap(tag)
@@ -559,7 +612,8 @@ local function lookSnap(tag)
 end
 
 function P.LookLine(line)
-	local cmd = words(line)[1]
+	local a = words(line)
+	local cmd = a[1]
 	P.lookBase = P.lookBase or {}
 	P.lookMark = P.lookMark or {}
 	if cmd == nil or cmd == "" or cmd == "snap" then
@@ -602,8 +656,32 @@ function P.LookLine(line)
 			log("look reset %s -> %s (ok=%s, read-back %s)", n, tostring(b), tostring(okS), s)
 		end
 		P.lookMark = {}
+	elseif cmd == "watch" then
+		if P.lookWatch and P.lookWatch.timer then Script.KillTimer(P.lookWatch.timer) end
+		P.lookWatch = nil
+		local sec = toNum(a[2], 2)
+		if sec <= 0 then log("look watch off"); return end
+		P.lookWatch = { sec = sec, last = {} }
+		lookSnap("watch start")
+		local _, s = cvarRead("sys_MaxFPS")
+		log("look watch on, every %.0f s, changes only (sys_MaxFPS now %s)", sec, s)
+		P.lookWatch.timer = Script.SetTimer(0, lookWatchTick)
+	elseif cmd == "series" then
+		if P.lookSeries and P.lookSeries.timer then Script.KillTimer(P.lookSeries.timer) end
+		local name = a[2]
+		local orig = name and cvarRead(name)
+		if not orig then log("Usage: mwp_look series <cvar> <v1> [v2 ..] (existing numeric cvar)"); return end
+		local values = {}
+		for i = 3, #a do values[#values + 1] = tonumber(a[i]) end
+		if #values == 0 then log("Usage: mwp_look series <cvar> <v1> [v2 ..]"); return end
+		-- first value after 8 s so the console can be closed; the base is shot first for reference
+		table.insert(values, 1, orig)
+		P.lookSeries = { name = name, orig = orig, values = values, t = -1 }
+		log("look series %s: base %s, then %d values, 8 real s each, screenshot after 5 s (close the console)",
+			name, tostring(orig), #values - 1)
+		P.lookSeries.timer = Script.SetTimer(1000, lookSeriesTick)
 	else
-		log("Usage: mwp_look [snap|mark|diff|reset]")
+		log("Usage: mwp_look [snap|mark|diff|reset|watch [sec]|series <cvar> <v1> ..]")
 	end
 end
 
