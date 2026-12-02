@@ -19,7 +19,9 @@ local CLOUD_CVAR = "r_VolumetricCloudsRaymarchStepNum"
 local WARMUP = 1.5
 
 local function log(fmt, ...)
-	System.LogAlways("[MoodyBench] " .. string.format(fmt, ...))
+	-- a format error must not break the run's timer chain (the cvar would stay at the B value)
+	local ok, msg = pcall(string.format, fmt, ...)
+	System.LogAlways("[MoodyBench] " .. (ok and msg or tostring(fmt)))
 end
 
 local function frameTime()

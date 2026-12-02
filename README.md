@@ -25,6 +25,8 @@ A probe for the game's weather and look systems. The measured results are in Moo
 | `mwp_look [snap\|mark\|diff\|reset\|watch [sec]\|series <cvar> <v1> ..]` | Look cvars vs. graphics menu, cvar change watch, value series with one screenshot per value |
 | `mwp_shot [now\|test\|<game_min>\|delay <s>\|method\|partial]` | Screenshots (`r_GetScreenShot 1`), logged with time, blend phase and rain |
 | `mwp_snd list\|play\|stop\|rtpc\|rtpcp` | Sound spike: vanilla ATL triggers on the player, and RTPCs |
+| `mwp_beat [sec=60]` | Heartbeat for long play runs: real time, game time, clock state, rain (and MoodyRain `p1.y`), override, director profile / situation / drizzle, indoors, position, pitch, fps. Starts by itself on every game start and load; `0` = off |
+| `mwp_note <text>` | Your note plus the full state at that moment, and a screenshot after the shot delay |
 
 ### MoodyBench (`src/bench`, mod id `moodybench`, tag `[MoodyBench]`)
 A fair A/B frame-time logger. It switches a cvar back and forth between two values (A B A B … A) and records frame times for each phase. Each B phase is compared with the mean of the A phases on either side, which cancels out slow drift. Phases in which the camera moves are marked invalid, so stand still and do not look around during a run.
@@ -37,6 +39,23 @@ A fair A/B frame-time logger. It switches a cvar back and forth between two valu
 | `mb_start [phaseSec] [pairs]`, `mb_mode <original\|adaptive\|debug>` | Presets for the adaptive cloud prototype, whose shader reads its mode from `r_VolumetricCloudsRaymarchStepNum % 4` |
 
 Example: `mb_ab r_VolumetricCloudsRaymarchStepNum 96 64 8 6`. A negative delta means B is faster. If there is no difference, the game may be CPU-limited.
+
+### OBS / HDR review (`tools/obs_ws.py`, `tools/hdr_view.py`)
+Remote eyes for tuning with HDR output on, where `r_GetScreenShot` clips everything above SDR white. Python 3.10+ standard library (`hdr_view.py` also needs numpy) and ffmpeg on `PATH`.
+
+- `obs_ws.py` is a minimal obs-websocket v5 client. Enable it in OBS (Tools → WebSocket Server Settings). The password comes from `OBS_WS_PASSWORD` or OBS's own websocket `config.json`, and is never printed.
+- `hdr_view.py` turns an HDR source into an SDR review image plus luminance stats in nits (and an optional false-colour nits map): a frame of a PQ recording (e.g. OBS set to Rec.2100 PQ), an EXR, or an 8-bit PQ image.
+
+| Command | What it does |
+|---|---|
+| `python -I tools/obs_ws.py info` | OBS version, video settings, record folder, inputs |
+| `python -I tools/obs_ws.py shot [-s "Game Capture"] [-w 1280]` | Source screenshot (PNG, converted to SDR by OBS) into `captures/` |
+| `python -I tools/obs_ws.py series <every_s> <count> [-w 1280]` | Screenshot series for time resolution |
+| `python -I tools/obs_ws.py clip <s> --frames <every_s> [--keep]` | Record, extract a review frame + nits stats every N s, then delete the recording |
+| `python -I tools/obs_ws.py rec start\|stop\|status` | Plain recording control |
+| `python -I tools/hdr_view.py <clip.mp4> --at <s> [--white 300] [--peak 1000] [--false]` | One frame of a PQ recording as review PNG + nits stats |
+
+`captures/` is git-ignored.
 
 ## Build & install
 Python 3.10+ (standard library only). Close the game first, because it locks mod paks:
@@ -53,5 +72,6 @@ python -I tools/build_mod.py all --game "C:\Program Files (x86)\Steam\steamapps\
 | `src/probe/` | MoodyWeatherProbe: `moodyweatherprobe.lua` + `mod.manifest` |
 | `src/bench/` | MoodyBench: `moodybench.lua` + `mod.manifest` |
 | `tools/build_mod.py` | Pack and install a tool |
+| `tools/obs_ws.py`, `tools/hdr_view.py` | OBS remote capture and HDR review images |
 
 No Warhorse game files are stored here.

@@ -17,6 +17,9 @@
 --   mwp_rain <value|off|steps> [..]   rain override spike (wh_env_RainIntensityOverride)
 --   mwp_look [snap|mark|diff|reset]   look cvars vs. graphics menu (spike 0.2)
 --   mwp_snd list|play|stop|rtpc|rtpcp  drizzle sound spike: vanilla ATL triggers on the player, RTPCs
+--   mwp_beat [sec=60]                 heartbeat for long play runs (real time, weather, rain, player, fps),
+--                                     starts by itself on every game start / load; 0 = off
+--   mwp_note <text>                   your note + full state, screenshot after the shot delay
 -- Everything goes to kcd.log with the tag [MWProbe].
 
 MoodyWeatherProbe = MoodyWeatherProbe or {}
@@ -34,7 +37,7 @@ local function log(fmt, ...)
 end
 
 local function call(fn, ...)
-	if type(fn) ~= "function" then return false, "nicht vorhanden" end
+	if type(fn) ~= "function" then return false, "missing" end
 	return pcall(fn, ...)
 end
 
@@ -85,7 +88,7 @@ local function clockState()
 	local okP, paused = call(C and C.IsWorldTimePaused)
 	local okF, faked = call(C and C.IsFakedTimeOfDay)
 	local okR, ratio = call(C and C.GetWorldTimeRatio)
-	return string.format("pausiert %s | fake %s | ratio %s",
+	return string.format("paused %s | fake %s | ratio %s",
 		okP and tostring(paused) or "?", okF and tostring(faked) or "?",
 		okR and tostring(ratio) or "?")
 end
@@ -103,7 +106,7 @@ function P.Dump()
 		log("cvar %s = %s", c, ok and tostring(v) or "?")
 	end
 	local d, h = gameTime()
-	log("jetzt: Tag %d, %.2f h, Regen %.3f", d, h, rain())
+	log("now: day %d, %.2f h, rain %.3f", d, h, rain())
 end
 
 local function words(line)
@@ -134,25 +137,25 @@ end
 
 function P.Set(name, blend, force, rebuild)
 	if not name or name == "" then
-		log("Nutzung: mwp_set <profil> [blend=0] [force=1] [rebuild=1]")
+		log("Usage: mwp_set <profile> [blend=0] [force=1] [rebuild=1]")
 		return
 	end
 	blend = toNum(blend, 0)
 	force = toBool(force, true)
 	rebuild = toBool(rebuild, true)
 	local em = EnvironmentModule
-	if em == nil then log("FEHLER: EnvironmentModule ist nil"); return end
+	if em == nil then log("ERROR: EnvironmentModule is nil"); return end
 	local d, h = gameTime()
 	if not KNOWN[name] and not name:match("^q_") then
-		log("WARNUNG: '%s' ist kein bekanntes Profil, das Spiel ignoriert unbekannte Namen stumm", name)
+		log("WARNING: '%s' is not a known profile, the game silently ignores unknown names", name)
 	end
-	log("Set '%s' blend=%s force=%s rebuild=%s (Tag %d, %.2f h, Regen vorher %.3f | %s)",
+	log("Set '%s' blend=%s force=%s rebuild=%s (day %d, %.2f h, rain before %.3f | %s)",
 		name, tostring(blend), tostring(force), tostring(rebuild), d, h, rain(), clockState())
 	local ok, r1, r2 = call(em.BlendTimeOfDay, name, blend, force)
-	log("BlendTimeOfDay (Punkt-Aufruf): ok=%s ret=%s %s", tostring(ok), tostring(r1), tostring(r2))
+	log("BlendTimeOfDay (dot call): ok=%s ret=%s %s", tostring(ok), tostring(r1), tostring(r2))
 	if not ok then
 		local ok2, e2 = call(em.BlendTimeOfDay, em, name, blend, force)
-		log("BlendTimeOfDay (Doppelpunkt-Aufruf): ok=%s ret=%s", tostring(ok2), tostring(e2))
+		log("BlendTimeOfDay (colon call): ok=%s ret=%s", tostring(ok2), tostring(e2))
 	end
 	if rebuild then
 		local okR, eR = call(em.RebuildClouds)
@@ -160,7 +163,7 @@ function P.Set(name, blend, force, rebuild)
 	end
 	Script.SetTimer(5000, function()
 		local d2, h2 = gameTime()
-		log("5s nach Set '%s': Tag %d, %.2f h, Regen %.3f", name, d2, h2, rain())
+		log("5s after Set '%s': day %d, %.2f h, rain %.3f", name, d2, h2, rain())
 	end)
 end
 
@@ -172,14 +175,14 @@ local function watchTick()
 	local okA, amt = pcall(System.GetCVar, "wh_env_RainCurrentAmount")
 	local okD, delay = pcall(System.GetCVar, "wh_env_RandomPresetDelay")
 	local mark = ""
-	if w.lastRain and math.abs(r - w.lastRain) > 0.05 then mark = "  <- Regen aendert sich" end
-	if w.lastHour and h >= 0 and w.lastHour >= 0 and h < w.lastHour then mark = mark .. "  <- neuer Tag" end
+	if w.lastRain and math.abs(r - w.lastRain) > 0.05 then mark = "  <- rain changes" end
+	if w.lastHour and h >= 0 and w.lastHour >= 0 and h < w.lastHour then mark = mark .. "  <- new day" end
 	-- normal ratio ~15: 10 real s ~ 0.04 game h; skip ~0.14 h; far beyond that = jump (cutscene/quest)
 	if w.lastDay and d >= 0 and h >= 0 then
 		local dt = (d - w.lastDay) * 24 + (h - w.lastHour)
-		if dt > w.sec * 0.05 then mark = mark .. string.format("  <- Zeitsprung %.2f h", dt) end
+		if dt > w.sec * 0.05 then mark = mark .. string.format("  <- time jump %.2f h", dt) end
 	end
-	log("watch Tag %d %.2f h | Regen %.3f | RainCurrentAmount %s | PresetDelay %s | %s%s",
+	log("watch day %d %.2f h | rain %.3f | RainCurrentAmount %s | PresetDelay %s | %s%s",
 		d, h, r, okA and tostring(amt) or "?", okD and tostring(delay) or "?", clockState(), mark)
 	w.lastRain, w.lastHour, w.lastDay = r, h, d
 	w.timer = Script.SetTimer(w.sec * 1000, watchTick)
@@ -191,10 +194,10 @@ function P.Watch(sec)
 		if P.watch.timer then Script.KillTimer(P.watch.timer) end
 		P.watch = nil
 	end
-	if sec <= 0 then log("watch aus"); return end
+	if sec <= 0 then log("watch off"); return end
 	P.watch = { sec = sec }
 	P.watch.timer = Script.SetTimer(0, watchTick)
-	log("watch an, alle %.1fs", sec)
+	log("watch on, every %.1fs", sec)
 end
 
 -- mwp_hold <profile> [every_h=1] [blend=3600]: re-apply a profile every [every_h] game hours
@@ -210,7 +213,7 @@ local function holdApply(reason)
 	local okB, eB = call(EnvironmentModule and EnvironmentModule.BlendTimeOfDay, hd.name, hd.blend, false)
 	hd.lastAt = worldHours()
 	local d, h = gameTime()
-	log("hold %s '%s' (blend %s) ok=%s ret=%s | Tag %d %.2f h | Regen %.3f | %s",
+	log("hold %s '%s' (blend %s) ok=%s ret=%s | day %d %.2f h | rain %.3f | %s",
 		reason, hd.name, tostring(hd.blend), tostring(okB), tostring(eB), d, h, rain(), clockState())
 end
 
@@ -218,7 +221,7 @@ local function holdTick()
 	local hd = P.hold
 	if not hd then return end
 	local now = worldHours()
-	if now and hd.lastAt and (now - hd.lastAt >= hd.every or now < hd.lastAt) then holdApply("erneut") end
+	if now and hd.lastAt and (now - hd.lastAt >= hd.every or now < hd.lastAt) then holdApply("again") end
 	hd.timer = Script.SetTimer(5000, holdTick)
 end
 
@@ -228,12 +231,12 @@ function P.HoldLine(line)
 		if P.hold.timer then Script.KillTimer(P.hold.timer) end
 		P.hold = nil
 	end
-	if not a[1] or a[1] == "0" or a[1] == "off" then log("hold aus"); return end
-	if not KNOWN[a[1]] then log("WARNUNG: '%s' ist kein bekanntes Profil", a[1]) end
+	if not a[1] or a[1] == "0" or a[1] == "off" then log("hold off"); return end
+	if not KNOWN[a[1]] then log("WARNING: '%s' is not a known profile", a[1]) end
 	P.hold = { name = a[1], every = toNum(a[2], 1), blend = toNum(a[3], 3600) }
 	holdApply("start")
 	P.hold.timer = Script.SetTimer(5000, holdTick)
-	log("hold an: '%s' alle %.2f Spielstunden", P.hold.name, P.hold.every)
+	log("hold on: '%s' every %.2f game hours", P.hold.name, P.hold.every)
 end
 
 -- mwp_cvar <name> [value]: read a cvar, or set it via System.SetCVar and read it back
@@ -241,7 +244,7 @@ end
 function P.CVarLine(line)
 	local a = words(line)
 	local name, value = a[1], a[2]
-	if not name then log("Nutzung: mwp_cvar <name> [wert]"); return end
+	if not name then log("Usage: mwp_cvar <name> [value]"); return end
 	local okG, before = pcall(System.GetCVar, name)
 	if value == nil then
 		log("cvar %s = %s", name, okG and tostring(before) or "? (" .. tostring(before) .. ")")
@@ -249,12 +252,12 @@ function P.CVarLine(line)
 	end
 	local okS, eS = pcall(System.SetCVar, name, tonumber(value) or value)
 	local okA, after = pcall(System.GetCVar, name)
-	log("cvar %s: vorher %s | SetCVar(%s) ok=%s ret=%s | nachher %s", name,
+	log("cvar %s: before %s | SetCVar(%s) ok=%s ret=%s | after %s", name,
 		okG and tostring(before) or "?", value, tostring(okS), tostring(eS), okA and tostring(after) or "?")
 	if okA and tostring(after) ~= tostring(before) then
-		log("cvar %s: Aenderung wirksam (Lesewert)", name)
+		log("cvar %s: change took effect (read-back)", name)
 	else
-		log("cvar %s: WARNUNG Lesewert unveraendert, SetCVar wohl blockiert", name)
+		log("cvar %s: WARNING read-back unchanged, SetCVar probably blocked", name)
 	end
 end
 
@@ -273,7 +276,13 @@ if P.shotPartial == nil then P.shotPartial = true end
 P.shotDelay = P.shotDelay or 5
 P.shotCount = P.shotCount or 0
 
+-- os.date is not available in KCD2's Lua: CryEngine's System.GetLocalOSTime() (a table with hour, min,
+-- sec) first, os.date as a fallback; "?" when neither works
 local function realTime()
+	local okT, t = pcall(System.GetLocalOSTime)
+	if okT and type(t) == "table" and t.hour then
+		return string.format("%02d:%02d:%02d", tonumber(t.hour) or 0, tonumber(t.min) or 0, tonumber(t.sec) or 0)
+	end
 	local ok, s = pcall(os.date, "%H:%M:%S")
 	return ok and s or "?"
 end
@@ -289,7 +298,7 @@ local function shoot(label, method)
 	end
 	P.shotCount = P.shotCount + 1
 	local d, h = gameTime()
-	log("shot #%d (%s) %s | ok=%s %s | echt %s | Tag %d %.2f h | Regen %.3f",
+	log("shot #%d (%s) %s | ok=%s %s | real %s | day %d %.2f h | rain %.3f",
 		P.shotCount, method, label or "", tostring(ok), ok and "" or tostring(err), realTime(), d, h, rain())
 end
 P.shoot = shoot
@@ -300,7 +309,7 @@ local function shotTick()
 	local now = worldHours()
 	if now and (not st.lastAt or now - st.lastAt >= st.every or now < st.lastAt) then
 		st.lastAt = now
-		shoot("serie")
+		shoot("series")
 	end
 	st.timer = Script.SetTimer(2000, shotTick)
 end
@@ -310,24 +319,24 @@ function P.ShotLine(line)
 	local cmd = a[1]
 	local delayMs = math.floor(P.shotDelay * 1000)
 	if cmd == "test" then
-		log("shot test in %.0f s: Konsole schliessen", P.shotDelay)
+		log("shot test in %.0f s: close the console", P.shotDelay)
 		Script.SetTimer(delayMs, function() shoot("test exec", "exec") end)
 		Script.SetTimer(delayMs + 5000, function() shoot("test cvar", "cvar") end)
 		return
 	elseif cmd == "now" then
-		shoot("sofort")
+		shoot("now")
 		return
 	elseif cmd == "delay" then
 		P.shotDelay = math.max(0, toNum(a[2], P.shotDelay))
-		log("shot Verzoegerung: %.0f s", P.shotDelay)
+		log("shot delay: %.0f s", P.shotDelay)
 		return
 	elseif cmd == "method" then
 		if a[2] == "exec" or a[2] == "cvar" then P.shotMethod = a[2] end
-		log("shot Methode: %s", P.shotMethod)
+		log("shot method: %s", P.shotMethod)
 		return
 	elseif cmd == "partial" then
 		P.shotPartial = toBool(a[2], true)
-		log("shot bei mwp_partial: %s", tostring(P.shotPartial))
+		log("shot during mwp_partial: %s", tostring(P.shotPartial))
 		return
 	end
 	if P.shots then
@@ -336,14 +345,14 @@ function P.ShotLine(line)
 	end
 	local every = tonumber(cmd)
 	if not cmd then
-		log("shot in %.0f s: Konsole schliessen", P.shotDelay)
-		Script.SetTimer(delayMs, function() shoot("einzeln") end)
+		log("shot in %.0f s: close the console", P.shotDelay)
+		Script.SetTimer(delayMs, function() shoot("single") end)
 		return
 	end
-	if not every or every <= 0 then log("shot Serie aus"); return end
+	if not every or every <= 0 then log("shot series off"); return end
 	P.shots = { every = every / 60 }
 	P.shots.timer = Script.SetTimer(delayMs, shotTick)
-	log("shot Serie an: alle %.0f Spielminuten (Methode %s), erster in %.0f s: Konsole schliessen",
+	log("shot series on: every %.0f game minutes (method %s), first in %.0f s: close the console",
 		every, P.shotMethod, P.shotDelay)
 end
 
@@ -361,13 +370,13 @@ local function partialStop(why)
 	if not pt then return end
 	if pt.timer then Script.KillTimer(pt.timer) end
 	P.partial = nil
-	log("partial ende (%s)", why)
+	log("partial end (%s)", why)
 end
 
 local function partialBlend(name, hours, label)
 	local okB, eB = call(EnvironmentModule and EnvironmentModule.BlendTimeOfDay, name, hours * 3600, false)
 	local d, h = gameTime()
-	log("partial >>> %s: '%s' blend %.2f h ok=%s ret=%s | Tag %d %.2f h | Regen %.3f",
+	log("partial >>> %s: '%s' blend %.2f h ok=%s ret=%s | day %d %.2f h | rain %.3f",
 		label, name, hours, tostring(okB), tostring(eB), d, h, rain())
 	if P.shotPartial then shoot("partial " .. label) end
 end
@@ -382,9 +391,9 @@ local function partialTick()
 			partialBlend(pt.B, pt.blend, "Blend A->B")
 		elseif pt.phase == "B" and now - pt.tB >= pt.at * pt.blend then
 			pt.phase, pt.tC = "C", now
-			partialBlend(pt.C, pt.blendC, string.format("Wechsel bei %.0f%% nach C", pt.at * 100))
+			partialBlend(pt.C, pt.blendC, string.format("switch to C at %.0f%%", pt.at * 100))
 		elseif pt.phase == "C" and now - pt.tC >= pt.blendC + 0.25 then
-			partialStop("C fertig")
+			partialStop("C done")
 			return
 		end
 		local prog = ""
@@ -396,7 +405,7 @@ local function partialTick()
 		end
 		local okA, amt = pcall(System.GetCVar, "wh_env_RainCurrentAmount")
 		local d, h = gameTime()
-		log("partial %s %s | Tag %d %.2f h | Regen %.3f | RainCurrentAmount %s",
+		log("partial %s %s | day %d %.2f h | rain %.3f | RainCurrentAmount %s",
 			pt.phase, prog, d, h, rain(), okA and tostring(amt) or "?")
 	end
 	pt.timer = Script.SetTimer(5000, partialTick)
@@ -404,23 +413,23 @@ end
 
 function P.PartialLine(line)
 	local a = words(line)
-	partialStop("neu gestartet")
+	partialStop("restarted")
 	if not a[1] or a[1] == "0" or a[1] == "off" then
-		log("Nutzung: mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1], 0 = aus")
+		log("Usage: mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1], 0 = off")
 		return
 	end
-	if not a[3] then log("Nutzung: mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]"); return end
+	if not a[3] then log("Usage: mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]"); return end
 	for i = 1, 3 do
-		if not KNOWN[a[i]] then log("FEHLER: '%s' ist kein bekanntes Profil", a[i]); return end
+		if not KNOWN[a[i]] then log("ERROR: '%s' is not a known profile", a[i]); return end
 	end
 	local now = worldHours()
-	if not now then log("FEHLER: keine Spielzeit"); return end
+	if not now then log("ERROR: no game time"); return end
 	P.partial = { A = a[1], B = a[2], C = a[3], at = toNum(a[4], 0.5), blend = toNum(a[5], 1),
 		blendC = toNum(a[6], 1), phase = "A", t0 = now }
 	local em = EnvironmentModule
 	local okS = call(em and em.BlendTimeOfDay, a[1], 0, true)
 	call(em and em.RebuildClouds)
-	log("partial start: A '%s' sofort (ok=%s), dann A->B '%s' %.2f h, bei %.0f%% nach C '%s' %.2f h | %s",
+	log("partial start: A '%s' at once (ok=%s), then A->B '%s' %.2f h, at %.0f%% to C '%s' %.2f h | %s",
 		a[1], tostring(okS), a[2], P.partial.blend, P.partial.at * 100, a[3], P.partial.blendC, clockState())
 	P.partial.timer = Script.SetTimer(5000, partialTick)
 end
@@ -857,3 +866,119 @@ do
 		"MWProbe: list | play <trigger> | stop [trigger] | rtpc|rtpcp <name> <value> [hold_s] drizzle sound spike")
 	slog("loaded: mwp_snd")
 end
+
+-- Session log for long play runs: a heartbeat line every [sec] real seconds (started automatically on every
+-- OnGameplayStarted, timers die on a load) and mwp_note for marking a moment. Every line carries the real
+-- time, so "it crashed at 14:20" / "I saw X" can be matched to the weather and rain state in kcd.log.
+--   mwp_beat [sec=60]     heartbeat interval, 0 = off
+--   mwp_note <text>       your note + full state now, and a screenshot after the shot delay (close the console)
+P.beatSec = P.beatSec or 60
+P.noteCount = P.noteCount or 0
+P.ft = P.ft or {}
+
+local function playerPos()
+	local p = player or g_localActor
+	if not p then return nil end
+	local ok, pos = pcall(p.GetPos, p)
+	if ok and pos then return pos end
+	return nil
+end
+
+local function isIndoors()
+	local X = XGenAIModule
+	local pos = playerPos()
+	if not pos or not X or type(X.IsPointInAreaWithLabel) ~= "function" then return "?" end
+	local ok, r = pcall(X.IsPointInAreaWithLabel, pos, "interior")
+	if not ok then return "?" end
+	return (r == true or r == 1) and "indoors" or "outdoors"
+end
+
+local function pitch()
+	local ok, d = pcall(System.GetViewCameraDir)
+	if not ok or not d then return 0 end
+	return math.deg(math.asin(math.max(-1, math.min(1, d.z))))
+end
+
+-- frame time samples (rendered frames; generated frames do not count), every 0.5 real s
+local function ftTick()
+	local ok, dt = pcall(System.GetFrameTime)
+	if ok and type(dt) == "number" and dt > 0 then
+		local s = P.ft
+		s[#s + 1] = dt
+		if #s > 240 then table.remove(s, 1) end
+	end
+	P.ftTimer = Script.SetTimer(500, ftTick)
+end
+
+local function fpsText()
+	local s = P.ft
+	if #s == 0 then return "fps ?" end
+	local sum, worst = 0, 0
+	for _, v in ipairs(s) do sum = sum + v; if v > worst then worst = v end end
+	local mean = sum / #s
+	P.ft = {}
+	return string.format("fps %.0f (worst frame %.0f ms)", 1 / mean, worst * 1000)
+end
+
+-- one line with everything needed to place a moment: real time, game time, weather, rain, player
+local function stateText()
+	local d, h = gameTime()
+	local okO, ov = pcall(System.GetCVar, "wh_env_RainIntensityOverride")
+	local r = rain()
+	local mw = MoodyWeather and MoodyWeather.s
+	local dir = "director -"
+	if type(mw) == "table" then
+		dir = string.format("director %s, profile %s, situation %s, drizzle %s",
+			mw.enabled == false and "off" or "on", tostring(mw.profile or "?"), tostring(mw.regime or "?"),
+			mw.drizzleOn and string.format("on %.3f", tonumber(mw.dzLast) or 0) or "off")
+	end
+	local pos = playerPos()
+	return string.format("real %s | day %d %05.2f h | %s | rain %.3f (MoodyRain p1.y %.2f), override %s | %s | %s | pos %s | pitch %+.0f deg | %s",
+		realTime(), d, h, clockState(), r, r * 8, okO and tostring(ov) or "?", dir, isIndoors(),
+		pos and string.format("%.0f,%.0f,%.0f", pos.x, pos.y, pos.z) or "?", pitch(), fpsText())
+end
+
+local function beatTick()
+	log("BEAT %s", stateText())
+	P.beatTimer = Script.SetTimer(math.floor(P.beatSec * 1000), beatTick)
+end
+
+local function beatStart(reason)
+	if P.beatTimer then Script.KillTimer(P.beatTimer); P.beatTimer = nil end
+	if P.ftTimer then Script.KillTimer(P.ftTimer); P.ftTimer = nil end
+	if P.beatSec <= 0 then log("beat off"); return end
+	P.ft = {}
+	P.ftTimer = Script.SetTimer(500, ftTick)
+	P.beatTimer = Script.SetTimer(math.floor(P.beatSec * 1000), beatTick)
+	log("beat on (%s), every %.0f s | %s", reason, P.beatSec, stateText())
+end
+
+function P.BeatLine(line)
+	local a = words(line)
+	P.beatSec = math.max(0, toNum(a[1], 60))
+	beatStart("mwp_beat")
+end
+
+function P.NoteLine(line)
+	local text = tostring(line or ""):gsub('"', ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if text == "" or text:match("^%%line") then log("Usage: mwp_note <text>"); return end
+	P.noteCount = P.noteCount + 1
+	local n = P.noteCount
+	log("NOTE #%d: %s", n, text)
+	log("NOTE #%d state: %s", n, stateText())
+	local delay = P.shotDelay or 5
+	log("NOTE #%d: screenshot in %.0f s, close the console", n, delay)
+	Script.SetTimer(math.floor(delay * 1000), function()
+		if P.shoot then P.shoot("note #" .. n) end
+	end)
+end
+
+function P:OnGameplayStarted()
+	beatStart("gameplay started")
+end
+
+pcall(UIAction.RegisterEventSystemListener, P, "System", "OnGameplayStarted", "OnGameplayStarted")
+System.AddCCommand("mwp_beat", "MoodyWeatherProbe.BeatLine('%line')", "MWProbe: [sec=60] heartbeat with real time, weather, rain, player, fps; 0 = off")
+System.AddCCommand("mwp_note", "MoodyWeatherProbe.NoteLine('%line')", "MWProbe: <text> note with the full state now + a screenshot after the shot delay")
+if gameTime() >= 0 then beatStart("mod loaded") end
+log("loaded: mwp_beat, mwp_note")

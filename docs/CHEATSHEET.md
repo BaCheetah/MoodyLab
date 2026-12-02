@@ -63,6 +63,8 @@ Turn the director off with `mw_off` before probe experiments, otherwise it re-ap
 | `mwp_shot test` | Two shots 5 s apart, one per capture method (exec / cvar) |
 | `mwp_shot <game_min>` | Screenshot series every N game minutes; `0` = off |
 | `mwp_shot delay <s>` | Delay before typed shots (default 5 real s, enough to close the console) |
+| `mwp_beat [sec]` | Heartbeat line `BEAT` every 60 s (starts by itself on game start / load); `0` = off |
+| `mwp_note <text>` | `NOTE #n` with your text and the full state, screenshot after the shot delay |
 | `mwp_snd list` | Resolve ATL trigger / RTPC ids (proves nothing: unknown names get an id too) |
 | `mwp_snd play <trigger>` / `stop [trigger]` | Play or stop an ATL trigger on the player |
 | `mwp_snd rtpc <name> <v> [hold_s]` | Set a global RTPC (held for `hold_s`, re-set every 0.5 s) |
@@ -84,13 +86,30 @@ How to read the result: `delta B-A` is the paired median, and negative means B i
 ### MoodyRain debug (dev pak)
 - Set `MR_DEBUG_VIEW 1` in the tuner, then Build & Install. This shows a red crosshair and two rows in the top left:
   - Row 1: sky fraction · Lsky×1000 · relN · dayW.
-  - Row 2: bloom/avgLum at the crosshair · bloom average/avgLum · avgLum×1000 · `p1.y`.
+  - Row 2: fly-by speed `spd` · bloom average/avgLum · avgLum×1000 · `p1.y`.
 - `p1.y` = 8 × engine rain intensity (§17). Scene rain is only drawn from about 0.16 upwards (intensity 0.02).
 - Every look change needs a rebuild and a game restart. Live reload does not work.
+
+### OBS / HDR review (`tools/obs_ws.py`, `tools/hdr_view.py`)
+Run from the repo root while OBS records the game (Rec.2100 PQ). Output goes to `captures/` (git-ignored).
+
+| Command | What it does |
+|---|---|
+| `python -I tools/obs_ws.py shot -w 1280` | Quick look: SDR PNG of the "Game Capture" source (~0.5 s, ~1.6 MB) |
+| `python -I tools/obs_ws.py series 2 30 -w 1280` | 30 quick looks, one every 2 real s |
+| `python -I tools/obs_ws.py clip 3 --frames 1` | 3 s HDR recording, a review PNG + nits stats per second, recording deleted afterwards (`--keep` keeps it) |
+| `python -I tools/hdr_view.py <clip> --at <s> --false` | One frame + false-colour nits map |
+
+Use the clip for brightness, highlights and colour (real nits); use `shot` / `series` for composition and timing.
 
 ## Test recipes
 
 Each recipe gives its setup, the commands, what to watch, and the result so far.
+
+### Long play runs (notes for Claude)
+- Setup: probe installed, `log_IncludeTime = 1` in `user.cfg` (every `kcd.log` line gets the real time).
+- The probe logs a `BEAT` line every 60 s by itself. When you see something, type `mwp_note <what you see>` and close the console (screenshot after 5 s).
+- After a crash: the game copies the old `kcd.log` into `LogBackups\` on the next start (`kcd Build(0) <date> (<start time>).log`). Report the rough real time and what happened; the last `BEAT` lines give the state.
 
 ### Weather switching
 | Question | Commands | Result |
@@ -143,6 +162,10 @@ Each recipe gives its setup, the commands, what to watch, and the result so far.
 - **Time skips**: rain intensity freezes during a skip (time ratio ~44–100 instead of 15). A skip is still a valid way to fast-forward weather (§1c).
 - **Console input gets mangled sometimes** (`Set 'foggy' ...`). Check the echoed line in the log; an unknown profile name does nothing.
 - **Screenshots**: saved to `Saved Games\kingdomcome2\screenshots\screenshot_YYMMDD_HHMMSS.jpg` at 2560×1440. An open console ends up in the shot, so use the delay. Shrink them before reading them: `ffmpeg -i in.jpg -vf scale=800:-1 out.jpg`. Match files by time, not by count.
+- **Screenshots with HDR output on** (`r_HDROutput 1`): `r_GetScreenShot` writes the HDR frame into the 8-bit JPG without tone mapping, so everything above SDR white clips (2026-12-02: 64 % pure white in a noon shot vs. 9.7 % in SDR, same spot). Such shots do not show what the HDR screen shows. There is no JPG quality cvar (fixed `ScreenShot_*.jpg`, 1.5–6 MB each).
+- **Engine HDR capture is broken**: `wh_r_HDRCaptureFileFormat EXR|JXR` + `r_HDRCapture 1` logs "Taking an HDR screen shot" and creates `Saved Games\kingdomcome2\hdrcaptures\`, but writes no file (tested in SDR and HDR, 2026-12-02).
+- **Do not use `e_ScreenShot` for `mwp_shot`**: the multi-frame high-res shot (`e_ScreenShotWidth/Height`) wrote `screenshots\HiRes\00000.tga` (uncompressed, 2.7 MB at 1280×720, TGA despite JPG) and killed the open console.
+- **HDR review path**: OBS (Rec.2100 PQ, P010) records clean HDR; frames from those recordings can be measured and converted for review. Under HDR, use OBS instead of `mwp_shot`.
 - **Director vs. probe**: the director re-applies its profile every game hour, so run `mw_off` before probe weather tests and `mw_on` afterwards.
 - **Rain override is not saved**: after a restart it reads -1 again, so a crash mid-test leaves nothing behind (§12).
 - **Optional arguments** use `%line`: a missing argument falls back to its default, and nothing is refused.

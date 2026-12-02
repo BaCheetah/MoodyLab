@@ -13,3 +13,6 @@ extract/
 # local, per machine (never commit)
 CLAUDE.local.md
 notes/
+
+# OBS / HDR review output (tools/obs_ws.py, tools/hdr_view.py)
+captures/
