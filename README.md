@@ -4,6 +4,8 @@ Dev tools for the Moody mods for *Kingdom Come: Deliverance II* ([MoodyWeather](
 
 Both tools are plain Lua mods for the `Mods` folder. They run without `-devmode` and write everything to `kcd.log` in the game folder.
 
+**Cheat sheet:** [docs/CHEATSHEET.md](docs/CHEATSHEET.md) lists every command (director, probe, bench, MoodyRain debug) and the test recipes used so far.
+
 ## Tools
 
 ### MoodyWeatherProbe (`src/probe`, mod id `moodyweatherprobe`, tag `[MWProbe]`)
