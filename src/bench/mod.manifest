@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<kcd_mod>
+  <info>
+    <name>MoodyBench</name>
+    <modid>moodybench</modid>
+    <description>Dev tool: A/B frame time logger (alternates a cvar between two values and compares frame times).</description>
+    <author>BaCheetah</author>
+    <version>0.2.0</version>
+    <created_on>2026-11-30</created_on>
+  </info>
+</kcd_mod>

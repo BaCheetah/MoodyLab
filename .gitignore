@@ -1,0 +1,15 @@
+dist/
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.pak
+*.cfx
+*.cfxb
+*.dds
+# extracted Warhorse game data (never commit)
+extract/
+
+# local, per machine (never commit)
+CLAUDE.local.md
+notes/

@@ -1,0 +1,31 @@
+# MoodyLab
+
+Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance II* (PC, CryEngine / D3D12). Never released on Nexus; the repo shares code and measuring tools.
+
+- **Public, pseudonymous repo** (`BaCheetah/MoodyLab`). Commits run as `BaCheetah <bacheetah@proton.me>` (local git config). Real names, private e-mail addresses and local paths never go into the repo; machine paths and notes belong in the git-ignored `CLAUDE.local.md` and `notes/`.
+- Sister projects (measured facts live there, not here):
+  - **MoodyWeather** (`..\MoodyWeather`): Lua weather director. Probe results: its `docs/findings-phase0.md`, plan and spikes: `docs/PLAN.md` (both quote `mwp_*` commands, so keep command names stable).
+  - **MoodyRain** (`..\MoodyRain`): rain shader engine pak; its `CLAUDE.md` documents the shader build (ShaderCacheGen, `pak.cfg`).
+  - **MoodyClouds** (local prototype, not a repo): adaptive cloud raymarching on top of BohemianSkies; `mb_start` / `mb_mode` are its presets.
+
+## 1. Copyright
+- **Never commit Warhorse game files or extracts** (`.xml` tables, scripts, `.cfx`, `.dds`, paks). Extracts go into `extract/` (git-ignored). Names, numbers and API names may be quoted as facts.
+- Third-party mods (BohemianSkies, ERVWHDO, ...) and anything derived from their files are never committed.
+
+## 2. Code style
+- Code, comments, docs and log lines in English.
+- Log tags: `[MWProbe]` (probe), `[MoodyBench]` (bench). Console prefixes: `mwp_`, `mb_`.
+
+## 3. KCD2 Lua mod mechanics
+- A mod = `Mods\<modid>\mod.manifest` + `Mods\<modid>\Data\<modid>.pak` (zip, root `data\`). Lua in `Scripts/Mods/*.lua` runs at game start, without -devmode. Mod ids go into `Mods\mod_order.txt`.
+- The game locks mod paks while running: rebuild/install only with the game closed.
+- `System.AddCCommand(name, "<lua>", help)`: with `%1 .. %n` placeholders the command refuses to run unless every argument is given → use `'%line'` (arrives wrapped in double quotes: strip `"` before splitting).
+- `System.LogAlways` → `<game>\kcd.log` (flushed live). Timers: `Script.SetTimer(ms, fn)` / `Script.KillTimer(id)`. `os.date` is not available.
+- No local Lua interpreter: syntax is only checked in game (look for each tool's `loaded` log line).
+
+## 4. Layout & build
+- `src/probe/` — **MoodyWeatherProbe** (mod id `moodyweatherprobe`): weather API, profile blends, rain override, look cvars, screenshots, sound spikes. Moved here from MoodyWeather with its git history. Screenshots: `Saved Games\kingdomcome2\screenshots\`, 2560×1440; downscale with ffmpeg (`-vf scale=800:-1`) before reading.
+- `src/bench/` — **MoodyBench** (mod id `moodybench`): A/B frame-time runs on any cvar (`mb_ab`), raw watcher (`mb_watch`), cloud prototype presets (`mb_start`, `mb_mode`).
+- `tools/build_mod.py <probe|bench|all> [--game <KCD2 folder>] [--no-install] [--uninstall]` — packs `dist\<modid>\`, installs into `<game>\Mods\<modid>` (+ `mod_order.txt`); refuses while `KingdomCome.exe` runs. Game folder from `--game` or `KCD2_GAME`.
+- Adding a tool: `src/<name>/<modid>.lua` + `mod.manifest`, one line in `MODS` in `build_mod.py`, a section in `README.md`.
+- No versions, tags or releases: the tools are used from source.

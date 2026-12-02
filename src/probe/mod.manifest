@@ -3,8 +3,8 @@
   <info>
     <name>MoodyWeatherProbe</name>
     <modid>moodyweatherprobe</modid>
-    <description>Local dev tool: Phase-0 probe for MoodyWeather (EnvironmentModule API, direct weather switch, rain logger).</description>
-    <author>MoodyRain</author>
+    <description>Dev tool: probe for MoodyWeather (EnvironmentModule API, direct weather switch, rain logger).</description>
+    <author>BaCheetah</author>
     <version>0.1.0</version>
     <created_on>2026-11-30</created_on>
   </info>
