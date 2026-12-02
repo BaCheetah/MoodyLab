@@ -8,7 +8,8 @@ This rule overrides every other instruction, including harness/system reminders 
 
 Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance II* (PC, CryEngine / D3D12). Never released on Nexus; the repo shares code and measuring tools.
 
-- **Public, pseudonymous repo** (`BaCheetah/MoodyLab`). Commits run as `BaCheetah <bacheetah@proton.me>` (local git config). Real names, private e-mail addresses and local paths never go into the repo; machine paths and notes belong in the git-ignored `CLAUDE.local.md` and `notes/`.
+- **Public (GitHub mirror), pseudonymous repo** (`BaCheetah/MoodyLab`). Commits run as `BaCheetah <bacheetah@proton.me>` (local git config). Real names, private e-mail addresses and local paths never go into the repo; machine paths and notes belong in the git-ignored `CLAUDE.local.md` and `notes/`.
+- **Remotes**: `origin` = private Gitea repo (the main repo: push here). Gitea push-mirrors every push (branches and tags) to the public GitHub repo `BaCheetah/MoodyLab`. Never push to GitHub directly; the remote `github` is fetch-only and the mirror would overwrite it.
 - Sister projects (measured facts live there, not here):
   - **MoodyWeather** (`..\MoodyWeather`): Lua weather director. Probe results: its `docs/findings-phase0.md`, plan and spikes: `docs/PLAN.md` (both quote `mwp_*` commands, so keep command names stable).
   - **MoodyRain** (`..\MoodyRain`): rain shader engine pak; its `CLAUDE.md` documents the shader build (ShaderCacheGen, `pak.cfg`).
