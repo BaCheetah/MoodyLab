@@ -73,7 +73,7 @@ local function gameTime()
 	return okD and tonumber(d) or -1, okH and tonumber(h) or -1
 end
 
--- vanilla profile names (mission_mission0.xml, all three levels; see docs/findings-phase0.md §4)
+-- vanilla profile names (mission_mission0.xml, all three levels; see docs/FINDINGS.md §4)
 local KNOWN = {}
 for n in ([[cloudless_sunny cloudless_sunny_B semicloudy_clear semicloudy_clear_B
 	cloudy_no_rain cloudy_no_rain_B cloudy_no_rain_C cloudy_frequent_showers cloudy_frequent_showers_B

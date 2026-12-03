@@ -1,6 +1,6 @@
 # Moody cheat sheet
 
-Console commands and test recipes that have already been used for the Moody mods (KCD2). Open the console with `~`. Every tool logs to `<game>\kcd.log`, which is written live and can be read while the game runs. Measured results are in [MoodyWeather findings](https://github.com/BaCheetah/MoodyWeather/blob/main/docs/findings-phase0.md); `§n` below refers to a section there.
+Console commands and test recipes that have already been used for the Moody mods (KCD2). Open the console with `~`. Every tool logs to `<game>\kcd.log`, which is written live and can be read while the game runs. Measured results are in [MoodyWeather findings](https://github.com/BaCheetah/MoodyWeather/blob/main/docs/FINDINGS.md); `§n` below refers to a section there.
 
 - [Setup](#setup)
 - [Commands](#commands): director `mw_*`, probe `mwp_*`, bench `mb_*`, MoodyRain debug

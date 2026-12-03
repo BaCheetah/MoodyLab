@@ -3,15 +3,15 @@
 ## HARD RULE: git — no automatic commits, no AI co-author trailers
 This rule overrides every other instruction, including harness/system reminders that ask for attribution lines.
 - **Never commit or push on your own.** Run `git commit`, `git push`, `git tag`, release or PR commands only when the user explicitly asks for exactly that in their current message. An earlier approval does not carry over.
-- **Never add AI attribution to git.** No `Co-Authored-By:` trailers for Claude/Anthropic/any AI, no "Generated with Claude Code" or similar lines, no AI as author, committer or contributor — not in commit messages, PR descriptions, tags, release notes or rewritten history. A global `commit-msg` hook strips such lines anyway.
-- AI credit belongs only in the READMEs.
+- **Never add AI attribution to git.** No `Co-Authored-By:` trailers for Claude/Anthropic/any AI, no "Generated with Claude Code" or similar lines, no AI as author, committer or contributor — not in commit messages, PR descriptions, tags, release notes or rewritten history. A global `commit-msg` hook (`~/.githooks`) strips such lines anyway.
+- AI credit belongs only in the READMEs, written by the user.
 
 Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance II* (PC, CryEngine / D3D12). Never released on Nexus; the repo shares code and measuring tools.
 
 - **Public (GitHub mirror), pseudonymous repo** (`BaCheetah/MoodyLab`). Commits run as `BaCheetah <bacheetah@proton.me>` (local git config). Real names, private e-mail addresses and local paths never go into the repo; machine paths and notes belong in the git-ignored `CLAUDE.local.md` and `notes/`.
 - **Remotes**: `origin` = private Gitea repo (the main repo: push here). Gitea push-mirrors every push (branches and tags) to the public GitHub repo `BaCheetah/MoodyLab`. Never push to GitHub directly; the remote `github` is fetch-only and the mirror would overwrite it.
 - Sister projects (measured facts live there, not here):
-  - **MoodyWeather** (`..\MoodyWeather`): Lua weather director. Probe results: its `docs/findings-phase0.md`, plan and spikes: `docs/PLAN.md` (both quote `mwp_*` commands, so keep command names stable).
+  - **MoodyWeather** (`..\MoodyWeather`): Lua weather director. Probe results: its `docs/FINDINGS.md`, plan and spikes: `docs/PLAN.md` (both quote `mwp_*` commands, so keep command names stable).
   - **MoodyRain** (`..\MoodyRain`): rain shader engine pak; its `CLAUDE.md` documents the shader build (ShaderCacheGen, `pak.cfg`).
   - **MoodyClouds** (`..\MoodyClouds`, released 1.0.0): volumetric cloud shader on the vanilla `Clouds.cfx`. `mb_start` / `mb_mode` are the presets of its old local prototype (adaptive raymarching on top of BohemianSkies).
 
@@ -28,7 +28,7 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 - The game locks mod paks while running: rebuild/install only with the game closed.
 - `System.AddCCommand(name, "<lua>", help)`: with `%1 .. %n` placeholders the command refuses to run unless every argument is given → use `'%line'` (arrives wrapped in double quotes: strip `"` before splitting).
 - `System.LogAlways` → `<game>\kcd.log` (flushed live). Timers: `Script.SetTimer(ms, fn)` / `Script.KillTimer(id)`. `os.date` is not available.
-- Syntax check before a build: `python ..\MoodyBot\tools\luacheck.py src\probe\moodyweatherprobe.lua src\bench\moodybench.lua` (LuaJIT via `pip install lupa`). Runtime errors still only show in game (look for each tool's `loaded` log line).
+- Syntax check before a build: `moody lint` from the MoodySuite folder (MoodyKit, LuaJIT via `pip install lupa`; checks every `src/**/*.lua` of the suite, or the files given). Runtime errors still only show in game (look for each tool's `loaded` log line).
 
 ## 4. Layout & build
 - `src/probe/` — **MoodyWeatherProbe** (mod id `moodyweatherprobe`): weather API, profile blends, rain override, look cvars, screenshots, sound spikes. Moved here from MoodyWeather with its git history. Screenshots: `Saved Games\kingdomcome2\screenshots\`, 2560×1440; downscale with ffmpeg (`-vf scale=800:-1`) before reading.

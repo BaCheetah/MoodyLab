@@ -11,7 +11,7 @@ Both tools are plain Lua mods for the `Mods` folder. They run without `-devmode`
 ## Tools
 
 ### MoodyWeatherProbe (`src/probe`, mod id `moodyweatherprobe`, tag `[MWProbe]`)
-A probe for the game's weather and look systems. The measured results are in MoodyWeather's [docs/findings-phase0.md](https://github.com/BaCheetah/MoodyWeather/blob/main/docs/findings-phase0.md).
+A probe for the game's weather and look systems. The measured results are in MoodyWeather's [docs/FINDINGS.md](https://github.com/BaCheetah/MoodyWeather/blob/main/docs/FINDINGS.md).
 
 | Command | What it does |
 |---|---|

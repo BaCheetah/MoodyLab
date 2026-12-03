@@ -1,18 +1,25 @@
+# --- Moody common block: identical in every Moody repo (source: MoodySuite/moodykit/gitignore.common) ---
 dist/
 __pycache__/
 *.pyc
 .venv/
 venv/
+*.whl
+
+# Warhorse / third-party files and extracts (never commit)
 *.pak
 *.cfx
+*.cfi
 *.cfxb
+*.cfib
 *.dds
-# extracted Warhorse game data (never commit)
 extract/
 
 # local, per machine (never commit)
 CLAUDE.local.md
 notes/
+# --- end of common block ---
 
+# --- MoodyLab only ---
 # OBS / HDR review output (tools/obs_ws.py, tools/hdr_view.py)
 captures/
