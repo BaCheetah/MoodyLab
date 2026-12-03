@@ -72,6 +72,7 @@ python -I tools/build_mod.py all --game "C:\Program Files (x86)\Steam\steamapps\
 | `src/probe/` | MoodyWeatherProbe: `moodyweatherprobe.lua` + `mod.manifest` |
 | `src/bench/` | MoodyBench: `moodybench.lua` + `mod.manifest` |
 | `tools/build_mod.py` | Pack and install a tool |
+| `tools/_moodykit/` | Shared build pipeline, a generated copy of the MoodySuite toolkit (edit it there, not here) |
 | `tools/obs_ws.py`, `tools/hdr_view.py` | OBS remote capture and HDR review images |
 
 No Warhorse game files are stored here.

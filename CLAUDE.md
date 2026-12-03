@@ -34,6 +34,7 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 - `src/probe/` — **MoodyWeatherProbe** (mod id `moodyweatherprobe`): weather API, profile blends, rain override, look cvars, screenshots, sound spikes. Moved here from MoodyWeather with its git history. Screenshots: `Saved Games\kingdomcome2\screenshots\`, 2560×1440; downscale with ffmpeg (`-vf scale=800:-1`) before reading.
 - `src/bench/` — **MoodyBench** (mod id `moodybench`): A/B frame-time runs on any cvar (`mb_ab`), raw watcher (`mb_watch`), cloud prototype presets (`mb_start`, `mb_mode`).
 - `tools/build_mod.py <probe|bench|all> [--game <KCD2 folder>] [--no-install] [--uninstall]` — packs `dist\<modid>\`, installs into `<game>\Mods\<modid>` (+ `mod_order.txt`); refuses while `KingdomCome.exe` runs. Game folder from `--game` or `KCD2_GAME`.
+- **Pipeline code**: `tools/_moodykit/luamod.py` is a generated copy of MoodySuite `moodykit/luamod.py` (`moody vendor`): change it there, never in the copy; `tools/build_mod.py` only lists the mods.
 - Adding a tool: `src/<name>/<modid>.lua` + `mod.manifest`, one line in `MODS` in `build_mod.py`, a section in `README.md`.
 - `docs/CHEATSHEET.md` — all commands (incl. MoodyWeather `mw_*` and MoodyRain debug) and the test recipes used so far, with results as `§n` links into MoodyWeather's findings. Add new commands and every new test recipe there.
 - No versions, tags or releases: the tools are used from source.
