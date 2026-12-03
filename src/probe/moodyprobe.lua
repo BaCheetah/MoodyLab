@@ -38,9 +38,33 @@ local CVARS = {
 	"wh_env_RainThreshold",
 }
 
+-- Every line also lands in the in-game console, which cuts long lines off instead of wrapping (about 123
+-- characters at 2560x1440, fewer at lower resolutions; measured 2026-12-03). So lines
+-- longer than CONSOLE_COLS (tag included) are wrapped at a space; continuation lines are indented two more.
+local CONSOLE_COLS = 80
+local TAG = "[MoodyProbe] "
+
+local function emit(text)
+	for raw in (tostring(text) .. "\n"):gmatch("(.-)\n") do
+		local line = raw
+		local indent = line:match("^ *"):sub(1, 8)
+		local width = CONSOLE_COLS - #TAG
+		while #line > width do
+			local cut
+			for i = width + 1, math.max(math.floor(width / 2), #indent + 3), -1 do
+				if line:sub(i, i) == " " then cut = i; break end
+			end
+			cut = cut or width
+			System.LogAlways(TAG .. (line:sub(1, cut):gsub(" +$", "")))
+			line = indent .. "  " .. (line:sub(cut + 1):gsub("^ +", ""))
+		end
+		System.LogAlways(TAG .. line)
+	end
+end
+
 local function log(fmt, ...)
 	local ok, msg = pcall(string.format, fmt, ...)
-	System.LogAlways("[MoodyProbe] " .. (ok and msg or tostring(fmt)))
+	emit(ok and msg or tostring(fmt))
 end
 
 local function call(fn, ...)
@@ -545,7 +569,7 @@ function P.RainLine(line)
 		log("rain: override %.3f -> %.3f over %.0f game min (cvar before %s, rain %.3f) | %s",
 			from, to, P.rain.dur * 60, before, rain(), clockState())
 	else
-		log("Usage: mp_rain <value> [ramp_min=0] | off | steps [hold_s=45]  (cvar now %s, rain %.3f)", before, rain())
+		log("Usage: mp_rain <value> [ramp_min=0] | off | steps [hold_s=45]\n  cvar now %s, rain %.3f", before, rain())
 		return
 	end
 	P.rain.timer = Script.SetTimer(0, rainTick)
@@ -715,7 +739,7 @@ function P.LookLine(line)
 			name, tostring(orig), #values - 1)
 		P.lookSeries.timer = Script.SetTimer(1000, lookSeriesTick)
 	else
-		log("Usage: mp_look [snap|mark|diff|reset|watch [sec]|series <cvar> <v1> ..]")
+		log("Usage: mp_look snap | mark | diff | reset | watch [sec]\n  mp_look series <cvar> <v1> [v2 ..]")
 	end
 end
 
@@ -743,7 +767,7 @@ do
 	local P = MoodyProbe
 	local function slog(fmt, ...)
 		local ok, msg = pcall(string.format, fmt, ...)
-		System.LogAlways("[MoodyProbe] " .. (ok and msg or tostring(fmt)))
+		emit(ok and msg or tostring(fmt))
 	end
 	local function scall(fn, ...)
 		if type(fn) ~= "function" then return false, "missing" end
@@ -865,7 +889,8 @@ do
 			local ok, err = scall(p and p.SetAudioProxyOffset, p, v, sProxy(p))
 			slog("snd offset %.2f %.2f %.2f on player proxy: %s", v.x, v.y, v.z, ok and "ok" or tostring(err))
 		else
-			slog("Usage: mp_snd list | play <trigger> | stop [trigger] | rtpc <name> <v> [hold_s] | rtpcp <name> <v> [hold_s] | occl Ignore|SingleRay|MultiRay | offset <x> <y> <z>")
+			slog("Usage: mp_snd <verb>, verbs:\n  list\n  play <trigger>\n  stop [trigger]\n  rtpc <name> <v> [hold_s]\n"
+				.. "  rtpcp <name> <v> [hold_s]\n  occl Ignore|SingleRay|MultiRay\n  offset <x> <y> <z>")
 		end
 	end
 

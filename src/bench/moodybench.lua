@@ -18,10 +18,34 @@ local MB = MoodyBench
 local CLOUD_CVAR = "r_VolumetricCloudsRaymarchStepNum"
 local WARMUP = 1.5
 
+-- Every line also lands in the in-game console, which cuts long lines off instead of wrapping (about 123
+-- characters at 2560x1440, fewer at lower resolutions; measured 2026-12-03). So lines
+-- longer than CONSOLE_COLS (tag included) are wrapped at a space; continuation lines are indented two more.
+local CONSOLE_COLS = 80
+local TAG = "[MoodyBench] "
+
+local function emit(text)
+	for raw in (tostring(text) .. "\n"):gmatch("(.-)\n") do
+		local line = raw
+		local indent = line:match("^ *"):sub(1, 8)
+		local width = CONSOLE_COLS - #TAG
+		while #line > width do
+			local cut
+			for i = width + 1, math.max(math.floor(width / 2), #indent + 3), -1 do
+				if line:sub(i, i) == " " then cut = i; break end
+			end
+			cut = cut or width
+			System.LogAlways(TAG .. (line:sub(1, cut):gsub(" +$", "")))
+			line = indent .. "  " .. (line:sub(cut + 1):gsub("^ +", ""))
+		end
+		System.LogAlways(TAG .. line)
+	end
+end
+
 local function log(fmt, ...)
 	-- a format error must not break the run's timer chain (the cvar would stay at the B value)
 	local ok, msg = pcall(string.format, fmt, ...)
-	System.LogAlways("[MoodyBench] " .. (ok and msg or tostring(fmt)))
+	emit(ok and msg or tostring(fmt))
 end
 
 local function frameTime()

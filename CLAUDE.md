@@ -22,6 +22,7 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 ## 2. Code style
 - Code, comments, docs and log lines in English.
 - Log tags: `[MoodyProbe]` (probe), `[MoodyBench]` (bench). Console prefixes: `mp_`, `mb_`.
+- **Console output max. 80 characters per line, tag included**: every log line also shows in the in-game console, which cuts longer lines off (~123 characters at 2560×1440, fewer at lower resolutions). `log()` wraps through `emit()` (continuation lines indented two more); still write new commands short: one fact per status line, usage with one option per line (`\n`), long lists on their own line.
 
 ## 3. KCD2 Lua mod mechanics
 - A mod = `Mods\<modid>\mod.manifest` + `Mods\<modid>\Data\<modid>.pak` (zip, root `data\`). Lua in `Scripts/Mods/*.lua` runs at game start, without -devmode. Mod ids go into `Mods\mod_order.txt`.
