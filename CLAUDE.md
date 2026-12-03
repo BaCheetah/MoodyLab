@@ -13,7 +13,7 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 - Sister projects (measured facts live there, not here):
   - **MoodyWeather** (`..\MoodyWeather`): Lua weather director. Probe results: its `docs/findings-phase0.md`, plan and spikes: `docs/PLAN.md` (both quote `mwp_*` commands, so keep command names stable).
   - **MoodyRain** (`..\MoodyRain`): rain shader engine pak; its `CLAUDE.md` documents the shader build (ShaderCacheGen, `pak.cfg`).
-  - **MoodyClouds** (local prototype, not a repo): adaptive cloud raymarching on top of BohemianSkies; `mb_start` / `mb_mode` are its presets.
+  - **MoodyClouds** (`..\MoodyClouds`, released 1.0.0): volumetric cloud shader on the vanilla `Clouds.cfx`. `mb_start` / `mb_mode` are the presets of its old local prototype (adaptive raymarching on top of BohemianSkies).
 
 ## 1. Copyright
 - **Never commit Warhorse game files or extracts** (`.xml` tables, scripts, `.cfx`, `.dds`, paks). Extracts go into `extract/` (git-ignored). Names, numbers and API names may be quoted as facts.
@@ -28,7 +28,7 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 - The game locks mod paks while running: rebuild/install only with the game closed.
 - `System.AddCCommand(name, "<lua>", help)`: with `%1 .. %n` placeholders the command refuses to run unless every argument is given → use `'%line'` (arrives wrapped in double quotes: strip `"` before splitting).
 - `System.LogAlways` → `<game>\kcd.log` (flushed live). Timers: `Script.SetTimer(ms, fn)` / `Script.KillTimer(id)`. `os.date` is not available.
-- No local Lua interpreter: syntax is only checked in game (look for each tool's `loaded` log line).
+- Syntax check before a build: `python ..\MoodyBot\tools\luacheck.py src\probe\moodyweatherprobe.lua src\bench\moodybench.lua` (LuaJIT via `pip install lupa`). Runtime errors still only show in game (look for each tool's `loaded` log line).
 
 ## 4. Layout & build
 - `src/probe/` — **MoodyWeatherProbe** (mod id `moodyweatherprobe`): weather API, profile blends, rain override, look cvars, screenshots, sound spikes. Moved here from MoodyWeather with its git history. Screenshots: `Saved Games\kingdomcome2\screenshots\`, 2560×1440; downscale with ffmpeg (`-vf scale=800:-1`) before reading.

@@ -105,9 +105,7 @@ end
 ---------------------------------------------------------------------------------------------
 -- A/B benchmark
 
-local function tick()
-	local r = MB.run
-	if not r then return end
+local function step(r)
 	local dt = frameTime()
 	local now = System.GetCurrTime()
 	local ph = r.phases[r.i]
@@ -123,7 +121,20 @@ local function tick()
 		if r.i > #r.phases then MB.finishRun(); return end
 		MB.beginPhase()
 	end
-	r.timer = Script.SetTimer(0, tick)
+end
+
+local function tick()
+	local r = MB.run
+	if not r then return end
+	-- an error must not end the timer chain silently: the cvar would stay at the B value
+	local ok, err = pcall(step, r)
+	if not ok then
+		MB.run = nil
+		pcall(setCVar, r.cvar, r.restore)
+		log("ERROR in run: %s - aborted, %s restored to %s", tostring(err), r.cvar, tostring(r.restore))
+		return
+	end
+	if MB.run == r then r.timer = Script.SetTimer(0, tick) end
 end
 
 function MB.beginPhase()
