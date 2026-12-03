@@ -3,7 +3,7 @@
 Console commands and test recipes that have already been used for the Moody mods (KCD2). Open the console with `~`. Every tool logs to `<game>\kcd.log`, which is written live and can be read while the game runs. Measured results are in [MoodyWeather findings](https://github.com/BaCheetah/MoodyWeather/blob/main/docs/FINDINGS.md); `§n` below refers to a section there.
 
 - [Setup](#setup)
-- [Commands](#commands): director `mw_*`, probe `mwp_*`, bench `mb_*`, MoodyRain debug
+- [Commands](#commands): director `mw_*`, probe `mp_*`, bench `mb_*`, MoodyRain debug
 - [Test recipes](#test-recipes)
 - [Gotchas](#gotchas)
 - [Useful profiles and values](#useful-profiles-and-values)
@@ -44,33 +44,33 @@ python -I tools/build_dev.py --game "<game>" --modtools "<KCD2Mod>"   # dev pak 
 
 Turn the director off with `mw_off` before probe experiments, otherwise it re-applies its profile every game hour.
 
-### MoodyWeatherProbe (`mwp_*`, tag `[MWProbe]`)
+### MoodyProbe (`mp_*`, tag `[MoodyProbe]`)
 | Command | Use |
 |---|---|
-| `mwp_dump` | List the `EnvironmentModule` / `Calendar` API and the weather cvars |
-| `mwp_set <profile> [blend=0] [force=1] [rebuild=1]` | `BlendTimeOfDay` directly; blend is in game seconds (3600 = 1 game h) |
-| `mwp_watch [sec]` | Every `sec` real s: game time, rain, `IsWorldTimePaused`, faked TOD, time ratio, time-jump marks; `0` = off |
-| `mwp_cvar <name> [value]` | Read a cvar, or set it and read it back |
-| `mwp_hold <profile> [every_h=1] [blend=3600]` | Re-apply a profile every N game hours; `0` = off |
-| `mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]` | Set A, blend to B, and at `at` of that blend start a blend to C; logs every 5 s; `0` = off |
-| `mwp_rain <value> [ramp_min]` | Set `wh_env_RainIntensityOverride` (with a linear ramp over `ramp_min` real minutes) and log every 5 s |
-| `mwp_rain steps [hold_s=45]` | Step through 0.005 / 0.01 / 0.02 / 0.03 / 0.1 / 0.35, one screenshot per step |
-| `mwp_rain off` | Override back to -1 (rain fades out on its own) |
-| `mwp_look snap` / `mark` / `diff` / `reset` | Read look cvars / multiply them by 1.1 / report which ones changed / write the bases back |
-| `mwp_look watch [sec=2]` | Log every change of look, quality and `Cutscene.cfg` cvars |
-| `mwp_look series <cvar> <v1> <v2> ..` | Step a cvar through the values with one screenshot each, then restore it |
-| `mwp_shot` / `mwp_shot now` | One screenshot after the delay / at once |
-| `mwp_shot test` | Two shots 5 s apart, one per capture method (exec / cvar) |
-| `mwp_shot <game_min>` | Screenshot series every N game minutes; `0` = off |
-| `mwp_shot delay <s>` | Delay before typed shots (default 5 real s, enough to close the console) |
-| `mwp_beat [sec]` | Heartbeat line `BEAT` every 60 s (starts by itself on game start / load); `0` = off |
-| `mwp_note <text>` | `NOTE #n` with your text and the full state, screenshot after the shot delay |
-| `mwp_snd list` | Resolve ATL trigger / RTPC ids (proves nothing: unknown names get an id too) |
-| `mwp_snd play <trigger>` / `stop [trigger]` | Play or stop an ATL trigger on the player |
-| `mwp_snd rtpc <name> <v> [hold_s]` | Set a global RTPC (held for `hold_s`, re-set every 0.5 s) |
-| `mwp_snd rtpcp <name> <v> [hold_s]` | Set the same RTPC on the player's proxy (this drives your own triggers) |
-| `mwp_snd occl Ignore\|SingleRay\|MultiRay` | Occlusion mode of the player's proxy |
-| `mwp_snd offset <x> <y> <z>` | Move the player's proxy (`0 0 1.7` = head height) |
+| `mp_dump` | List the `EnvironmentModule` / `Calendar` API and the weather cvars |
+| `mp_set <profile> [blend=0] [force=1] [rebuild=1]` | `BlendTimeOfDay` directly; blend is in game seconds (3600 = 1 game h) |
+| `mp_watch [sec]` | Every `sec` real s: game time, rain, `IsWorldTimePaused`, faked TOD, time ratio, time-jump marks; `0` = off |
+| `mp_cvar <name> [value]` | Read a cvar, or set it and read it back |
+| `mp_hold <profile> [every_h=1] [blend=3600]` | Re-apply a profile every N game hours; `0` = off |
+| `mp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]` | Set A, blend to B, and at `at` of that blend start a blend to C; logs every 5 s; `0` = off |
+| `mp_rain <value> [ramp_min]` | Set `wh_env_RainIntensityOverride` (with a linear ramp over `ramp_min` real minutes) and log every 5 s |
+| `mp_rain steps [hold_s=45]` | Step through 0.005 / 0.01 / 0.02 / 0.03 / 0.1 / 0.35, one screenshot per step |
+| `mp_rain off` | Override back to -1 (rain fades out on its own) |
+| `mp_look snap` / `mark` / `diff` / `reset` | Read look cvars / multiply them by 1.1 / report which ones changed / write the bases back |
+| `mp_look watch [sec=2]` | Log every change of look, quality and `Cutscene.cfg` cvars |
+| `mp_look series <cvar> <v1> <v2> ..` | Step a cvar through the values with one screenshot each, then restore it |
+| `mp_shot` / `mp_shot now` | One screenshot after the delay / at once |
+| `mp_shot test` | Two shots 5 s apart, one per capture method (exec / cvar) |
+| `mp_shot <game_min>` | Screenshot series every N game minutes; `0` = off |
+| `mp_shot delay <s>` | Delay before typed shots (default 5 real s, enough to close the console) |
+| `mp_beat [sec]` | Heartbeat line `BEAT` every 60 s (starts by itself on game start / load); `0` = off |
+| `mp_note <text>` | `NOTE #n` with your text and the full state, screenshot after the shot delay |
+| `mp_snd list` | Resolve ATL trigger / RTPC ids (proves nothing: unknown names get an id too) |
+| `mp_snd play <trigger>` / `stop [trigger]` | Play or stop an ATL trigger on the player |
+| `mp_snd rtpc <name> <v> [hold_s]` | Set a global RTPC (held for `hold_s`, re-set every 0.5 s) |
+| `mp_snd rtpcp <name> <v> [hold_s]` | Set the same RTPC on the player's proxy (this drives your own triggers) |
+| `mp_snd occl Ignore\|SingleRay\|MultiRay` | Occlusion mode of the player's proxy |
+| `mp_snd offset <x> <y> <z>` | Move the player's proxy (`0 0 1.7` = head height) |
 
 ### MoodyBench (`mb_*`, tag `[MoodyBench]`)
 | Command | Use |
@@ -108,47 +108,47 @@ Each recipe gives its setup, the commands, what to watch, and the result so far.
 
 ### Long play runs (notes for Claude)
 - Setup: probe installed, `log_IncludeTime = 1` in `user.cfg` (every `kcd.log` line gets the real time).
-- The probe logs a `BEAT` line every 60 s by itself. When you see something, type `mwp_note <what you see>` and close the console (screenshot after 5 s).
+- The probe logs a `BEAT` line every 60 s by itself. When you see something, type `mp_note <what you see>` and close the console (screenshot after 5 s).
 - After a crash: the game copies the old `kcd.log` into `LogBackups\` on the next start (`kcd Build(0) <date> (<start time>).log`). Report the rough real time and what happened; the last `BEAT` lines give the state.
 
 ### Weather switching
 | Question | Commands | Result |
 |---|---|---|
-| Instant weather incl. clouds and rain | `mwp_set foggy_storm 0 1 1` | Fog, storm clouds and rain at once; rain 0.39 after 5 s (§1, §1d) |
-| Switch without a cloud rebuild | `mwp_set foggy_storm 1 0 0` | Light and fog switch at once, but clouds only drift in after ~30 s and rain comes late (§1b) |
-| Smooth blend | `mwp_set cloudless_sunny 3600 0 0` (after an instant storm) | Smooth transition over ~4–5 real min; `force=1` looks the same (§1b) |
-| Does vanilla take over? | `mwp_set cloudless_sunny 3600 1 0`, `mwp_watch 10`, then 2× time skip | Yes: a new profile within ≤ 10 game h. Our profile is not sticky (§1c) |
-| Hold the weather | `mwp_hold foggy_storm 1` + time skips | Storm held for 23.5 game h with no visible jump. Re-applying works (§1f) |
-| Mix profiles | `mwp_partial cloudless_sunny foggy_storm cloudless_sunny 0.5 1 1` | Smooth turn with no pop. Rain lags the sky by 0.1–0.5 game h (§9) |
-| Half storm into fog | `mwp_partial cloudless_sunny foggy_storm foggy_drizzly_B 0.5 1 1` | Very dense fog with only a trace of rain (§9) |
-| Quest weather | Load a quest scene (e.g. the Semine wedding), `mwp_watch 10`, `mwp_set foggy_storm 0 1 1` | Quests don't protect their weather. `IsWorldTimePaused()` = true during the scene is the back-off signal (§1d) |
-| Screenshot series in play | `mwp_shot 15` (every 15 game min) while playing / skipping time | Good for reviewing a whole day afterwards. At most 1 file per second (§10) |
+| Instant weather incl. clouds and rain | `mp_set foggy_storm 0 1 1` | Fog, storm clouds and rain at once; rain 0.39 after 5 s (§1, §1d) |
+| Switch without a cloud rebuild | `mp_set foggy_storm 1 0 0` | Light and fog switch at once, but clouds only drift in after ~30 s and rain comes late (§1b) |
+| Smooth blend | `mp_set cloudless_sunny 3600 0 0` (after an instant storm) | Smooth transition over ~4–5 real min; `force=1` looks the same (§1b) |
+| Does vanilla take over? | `mp_set cloudless_sunny 3600 1 0`, `mp_watch 10`, then 2× time skip | Yes: a new profile within ≤ 10 game h. Our profile is not sticky (§1c) |
+| Hold the weather | `mp_hold foggy_storm 1` + time skips | Storm held for 23.5 game h with no visible jump. Re-applying works (§1f) |
+| Mix profiles | `mp_partial cloudless_sunny foggy_storm cloudless_sunny 0.5 1 1` | Smooth turn with no pop. Rain lags the sky by 0.1–0.5 game h (§9) |
+| Half storm into fog | `mp_partial cloudless_sunny foggy_storm foggy_drizzly_B 0.5 1 1` | Very dense fog with only a trace of rain (§9) |
+| Quest weather | Load a quest scene (e.g. the Semine wedding), `mp_watch 10`, `mp_set foggy_storm 0 1 1` | Quests don't protect their weather. `IsWorldTimePaused()` = true during the scene is the back-off signal (§1d) |
+| Screenshot series in play | `mp_shot 15` (every 15 game min) while playing / skipping time | Good for reviewing a whole day afterwards. At most 1 file per second (§10) |
 
 ### Rain override and drizzle
 | Question | Commands | Result |
 |---|---|---|
-| Visibility threshold per step | `mw_off`, `mwp_set semicloudy_clear 0 1 1` (dry), `mwp_rain steps` | First drops at ~0.01–0.02, puddles at 0.1, a clear jump at 0.35. After `off` the rain decays ×0.6 per 5 s (§12) |
-| Soft onset | `mwp_rain 0.03 30` (ramp), later `mwp_rain off` | The ramp looks believable. 0.03 already sounds like light rain. From low values the end is abrupt, so ramp down as well (§12) |
-| Invisible band | `mwp_rain 0.006` | No rain to see, but NPCs comment on rain (§17) |
-| Intensity vs. MoodyRain | MoodyRain dev pak with `MR_DEBUG_VIEW 1`, then `mwp_rain steps` | `p1.y = 8 × intensity`; nothing is drawn at ≤ 0.01 (§17) |
+| Visibility threshold per step | `mw_off`, `mp_set semicloudy_clear 0 1 1` (dry), `mp_rain steps` | First drops at ~0.01–0.02, puddles at 0.1, a clear jump at 0.35. After `off` the rain decays ×0.6 per 5 s (§12) |
+| Soft onset | `mp_rain 0.03 30` (ramp), later `mp_rain off` | The ramp looks believable. 0.03 already sounds like light rain. From low values the end is abrupt, so ramp down as well (§12) |
+| Invisible band | `mp_rain 0.006` | No rain to see, but NPCs comment on rain (§17) |
+| Intensity vs. MoodyRain | MoodyRain dev pak with `MR_DEBUG_VIEW 1`, then `mp_rain steps` | `p1.y = 8 × intensity`; nothing is drawn at ≤ 0.01 (§17) |
 | Director drizzle | `mw_set cloudy_no_rain_B 0`, `mw_drizzle now`, later `mw_set summer_overcast_B` | Visible after ~50 real s. A weather change ramps the drizzle down cleanly (§16) |
-| **Open:** override + engine rain, replace or add? | `mwp_rain 0.05`, then `mwp_set summer_overcast_B 600 0 0` | Not measured yet (PLAN spike 0.4 c/d) |
+| **Open:** override + engine rain, replace or add? | `mp_rain 0.05`, then `mp_set summer_overcast_B 600 0 0` | Not measured yet (PLAN spike 0.4 c/d) |
 
 ### Look cvars, menu, cutscenes
 | Question | Commands | Result |
 |---|---|---|
-| Does the graphics menu reset look cvars? | `mwp_look mark` → change a menu setting → `mwp_look diff` (after each change) → `mwp_look reset` | No: 8 kept, 0 reset in three menu changes (§13b) |
-| What do cutscenes / sleep / quest scenes change? | `mwp_look watch`, then play a stretch with a cutscene and some sleep | No look cvar changes. A quest scene writes the rain override briefly. Sleep sets `sys_MaxFPS` to 120 (§15) |
-| Effect of a cvar | `mwp_look series e_svoTI_SkyColorMultiplier -0.4 -1.6 0 0.8` (outdoors, evening) | The magnitude is the sky-light strength and 0 means black. The strongest look lever so far (§14) |
-| Read / set one cvar | `mwp_cvar wh_env_RandomPresetDelay 10000` | Writes from mod Lua work without devmode (§1e) |
+| Does the graphics menu reset look cvars? | `mp_look mark` → change a menu setting → `mp_look diff` (after each change) → `mp_look reset` | No: 8 kept, 0 reset in three menu changes (§13b) |
+| What do cutscenes / sleep / quest scenes change? | `mp_look watch`, then play a stretch with a cutscene and some sleep | No look cvar changes. A quest scene writes the rain override briefly. Sleep sets `sys_MaxFPS` to 120 (§15) |
+| Effect of a cvar | `mp_look series e_svoTI_SkyColorMultiplier -0.4 -1.6 0 0.8` (outdoors, evening) | The magnitude is the sky-light strength and 0 means black. The strongest look lever so far (§14) |
+| Read / set one cvar | `mp_cvar wh_env_RandomPresetDelay 10000` | Writes from mod Lua work without devmode (§1e) |
 
 ### Sound
 | Question | Commands | Result |
 |---|---|---|
-| Does a trigger play on the player? | `mwp_snd play f_water_drops` | Yes, one drop per call (§18) |
-| Own rain sound | Dry weather, `mwp_snd play rain`, `mwp_snd rtpcp rain_intensity 0.05`, `mwp_snd stop` | 0.05 sounds best as drizzle, but only without engine rain (§18) |
-| Next to engine rain | `mwp_rain 0.02` + own `rain` instance, `occl Ignore`, `offset 0 0 1.7` | Drops out while turning at every value: an instance limit, not occlusion (§18) |
-| Mute the engine rain | `mwp_snd rtpc rain_intensity 0 30`, `mwp_cvar wh_env_DisableRainController 1` | No effect. Reset to 0 afterwards (§18) |
+| Does a trigger play on the player? | `mp_snd play f_water_drops` | Yes, one drop per call (§18) |
+| Own rain sound | Dry weather, `mp_snd play rain`, `mp_snd rtpcp rain_intensity 0.05`, `mp_snd stop` | 0.05 sounds best as drizzle, but only without engine rain (§18) |
+| Next to engine rain | `mp_rain 0.02` + own `rain` instance, `occl Ignore`, `offset 0 0 1.7` | Drops out while turning at every value: an instance limit, not occlusion (§18) |
+| Mute the engine rain | `mp_snd rtpc rain_intensity 0 30`, `mp_cvar wh_env_DisableRainController 1` | No effect. Reset to 0 afterwards (§18) |
 
 ### Frame time
 | Question | Commands | Notes |
@@ -158,14 +158,14 @@ Each recipe gives its setup, the commands, what to watch, and the result so far.
 | Rough fps log while playing | `mb_watch 2` | One line per 2 s with position, pitch and rain |
 
 ## Gotchas
-- **Timers do not survive loading a save**: start `mwp_watch`, `mwp_hold`, `mwp_shot` series and `mb_watch` again after every load. The director re-arms its timer by itself.
+- **Timers do not survive loading a save**: start `mp_watch`, `mp_hold`, `mp_shot` series and `mb_watch` again after every load. The director re-arms its timer by itself.
 - **Time skips**: rain intensity freezes during a skip (time ratio ~44–100 instead of 15). A skip is still a valid way to fast-forward weather (§1c).
 - **Console input gets mangled sometimes** (`Set 'foggy' ...`). Check the echoed line in the log; an unknown profile name does nothing.
 - **Screenshots**: saved to `Saved Games\kingdomcome2\screenshots\screenshot_YYMMDD_HHMMSS.jpg` at 2560×1440. An open console ends up in the shot, so use the delay. Shrink them before reading them: `ffmpeg -i in.jpg -vf scale=800:-1 out.jpg`. Match files by time, not by count.
 - **Screenshots with HDR output on** (`r_HDROutput 1`): `r_GetScreenShot` writes the HDR frame into the 8-bit JPG without tone mapping, so everything above SDR white clips (2026-12-02: 64 % pure white in a noon shot vs. 9.7 % in SDR, same spot). Such shots do not show what the HDR screen shows. There is no JPG quality cvar (fixed `ScreenShot_*.jpg`, 1.5–6 MB each).
 - **Engine HDR capture is broken**: `wh_r_HDRCaptureFileFormat EXR|JXR` + `r_HDRCapture 1` logs "Taking an HDR screen shot" and creates `Saved Games\kingdomcome2\hdrcaptures\`, but writes no file (tested in SDR and HDR, 2026-12-02).
-- **Do not use `e_ScreenShot` for `mwp_shot`**: the multi-frame high-res shot (`e_ScreenShotWidth/Height`) wrote `screenshots\HiRes\00000.tga` (uncompressed, 2.7 MB at 1280×720, TGA despite JPG) and killed the open console.
-- **HDR review path**: OBS (Rec.2100 PQ, P010) records clean HDR; frames from those recordings can be measured and converted for review. Under HDR, use OBS instead of `mwp_shot`.
+- **Do not use `e_ScreenShot` for `mp_shot`**: the multi-frame high-res shot (`e_ScreenShotWidth/Height`) wrote `screenshots\HiRes\00000.tga` (uncompressed, 2.7 MB at 1280×720, TGA despite JPG) and killed the open console.
+- **HDR review path**: OBS (Rec.2100 PQ, P010) records clean HDR; frames from those recordings can be measured and converted for review. Under HDR, use OBS instead of `mp_shot`.
 - **Director vs. probe**: the director re-applies its profile every game hour, so run `mw_off` before probe weather tests and `mw_on` afterwards.
 - **Rain override is not saved**: after a restart it reads -1 again, so a crash mid-test leaves nothing behind (§12).
 - **Optional arguments** use `%line`: a missing argument falls back to its default, and nothing is refused.

@@ -1,29 +1,36 @@
--- MoodyWeatherProbe: Phase-0 test tool for MoodyWeather (local dev tool).
+-- MoodyProbe (MoodyWeatherProbe until 2026-12-03): Phase-0 test tool for MoodyWeather (local dev tool).
 -- Questions it answers:
 --   1. Can mod Lua call EnvironmentModule.BlendTimeOfDay directly (no "#", no -devmode)?
 --   2. What does the EnvironmentModule Lua table expose (is there a getter for the active profile)?
 --   3. How does vanilla weather behave over time (rain intensity log)?
 -- Commands (console):
---   mwp_dump                          list EnvironmentModule/Calendar functions + weather cvars
---   mwp_set <profile> [blend] [force] [rebuild]
+--   mp_dump                          list EnvironmentModule/Calendar functions + weather cvars
+--   mp_set <profile> [blend] [force] [rebuild]
 --                                     call EnvironmentModule.BlendTimeOfDay directly
 --                                     defaults: blend 0, force 1, rebuild 1
---   mwp_cvar <name> [value]           read a cvar, or set it (System.SetCVar) and read it back
---   mwp_hold <profile> [every_h] [blend]  re-apply a profile every [every_h] game hours, 0 = off
---   mwp_partial <A> <B> <C> [at] [blend_h] [blendC_h]  start a blend to C while A->B still runs
---   mwp_shot [test|<game_min>|method|partial]  screenshots logged with time, phase and rain
---   mwp_watch [sec]                   log game time, rain and clock state (paused, faked TOD,
+--   mp_cvar <name> [value]           read a cvar, or set it (System.SetCVar) and read it back
+--   mp_hold <profile> [every_h] [blend]  re-apply a profile every [every_h] game hours, 0 = off
+--   mp_partial <A> <B> <C> [at] [blend_h] [blendC_h]  start a blend to C while A->B still runs
+--   mp_shot [test|<game_min>|method|partial]  screenshots logged with time, phase and rain
+--   mp_watch [sec]                   log game time, rain and clock state (paused, faked TOD,
 --                                     time ratio, time jumps) every [sec] real seconds, 0 = off
---   mwp_rain <value|off|steps> [..]   rain override spike (wh_env_RainIntensityOverride)
---   mwp_look [snap|mark|diff|reset]   look cvars vs. graphics menu (spike 0.2)
---   mwp_snd list|play|stop|rtpc|rtpcp  drizzle sound spike: vanilla ATL triggers on the player, RTPCs
---   mwp_beat [sec=60]                 heartbeat for long play runs (real time, weather, rain, player, fps),
+--   mp_rain <value|off|steps> [..]   rain override spike (wh_env_RainIntensityOverride)
+--   mp_look [snap|mark|diff|reset]   look cvars vs. graphics menu (spike 0.2)
+--   mp_snd list|play|stop|rtpc|rtpcp  drizzle sound spike: vanilla ATL triggers on the player, RTPCs
+--   mp_beat [sec=60]                 heartbeat for long play runs (real time, weather, rain, player, fps),
 --                                     starts by itself on every game start / load; 0 = off
---   mwp_note <text>                   your note + full state, screenshot after the shot delay
--- Everything goes to kcd.log with the tag [MWProbe].
+--   mp_note <text>                   your note + full state, screenshot after the shot delay
+-- Everything goes to kcd.log with the tag [MoodyProbe]. The old mp_* names stay as console aliases.
 
-MoodyWeatherProbe = MoodyWeatherProbe or {}
-local P = MoodyWeatherProbe
+MoodyProbe = MoodyProbe or MoodyWeatherProbe or {}
+MoodyWeatherProbe = MoodyProbe   -- old name, kept for scripts that still call it
+local P = MoodyProbe
+
+-- Console command mp_<name>, plus the old name mp_<name> as an alias.
+function P.Cmd(name, call, help)
+	System.AddCCommand("mp_" .. name, "MoodyProbe." .. call, "MoodyProbe: " .. help)
+	System.AddCCommand("mwp_" .. name, "MoodyProbe." .. call, "MoodyProbe: alias of mp_" .. name)
+end
 
 local CVARS = {
 	"wh_env_WeatherUpdateEnabled", "wh_env_RandomPresetDelay", "wh_env_debugTod",
@@ -33,7 +40,7 @@ local CVARS = {
 
 local function log(fmt, ...)
 	local ok, msg = pcall(string.format, fmt, ...)
-	System.LogAlways("[MWProbe] " .. (ok and msg or tostring(fmt)))
+	System.LogAlways("[MoodyProbe] " .. (ok and msg or tostring(fmt)))
 end
 
 local function call(fn, ...)
@@ -137,7 +144,7 @@ end
 
 function P.Set(name, blend, force, rebuild)
 	if not name or name == "" then
-		log("Usage: mwp_set <profile> [blend=0] [force=1] [rebuild=1]")
+		log("Usage: mp_set <profile> [blend=0] [force=1] [rebuild=1]")
 		return
 	end
 	blend = toNum(blend, 0)
@@ -200,7 +207,7 @@ function P.Watch(sec)
 	log("watch on, every %.1fs", sec)
 end
 
--- mwp_hold <profile> [every_h=1] [blend=3600]: re-apply a profile every [every_h] game hours
+-- mp_hold <profile> [every_h=1] [blend=3600]: re-apply a profile every [every_h] game hours
 -- (spike 1.0b: does re-applying keep vanilla's own profile change away? 0 / no args = off)
 local function worldHours()
 	local d, h = gameTime()
@@ -239,12 +246,12 @@ function P.HoldLine(line)
 	log("hold on: '%s' every %.2f game hours", P.hold.name, P.hold.every)
 end
 
--- mwp_cvar <name> [value]: read a cvar, or set it via System.SetCVar and read it back
+-- mp_cvar <name> [value]: read a cvar, or set it via System.SetCVar and read it back
 -- (spike 1.0: can mod Lua switch off vanilla's random roll via wh_env_RandomPresetDelay?)
 function P.CVarLine(line)
 	local a = words(line)
 	local name, value = a[1], a[2]
-	if not name then log("Usage: mwp_cvar <name> [value]"); return end
+	if not name then log("Usage: mp_cvar <name> [value]"); return end
 	local okG, before = pcall(System.GetCVar, name)
 	if value == nil then
 		log("cvar %s = %s", name, okG and tostring(before) or "? (" .. tostring(before) .. ")")
@@ -261,16 +268,16 @@ function P.CVarLine(line)
 	end
 end
 
--- mwp_shot: screenshots for remote review (Saved Games\kingdomcome2\screenshots, or
+-- mp_shot: screenshots for remote review (Saved Games\kingdomcome2\screenshots, or
 -- <game>\USER\ScreenShots). Every shot is logged with a number, game time, phase and rain, so the
 -- images can be matched to the log by order and file time.
---   mwp_shot test        try both trigger methods 5 real s apart (check which one made a file)
---   mwp_shot             one shot after the delay (time to close the console)
---   mwp_shot now         one shot at once
---   mwp_shot <min>       a shot every <min> game minutes (first one after the delay), 0 = off
---   mwp_shot delay <s>   real seconds before a typed shot / test / series start (default 5)
---   mwp_shot method <exec|cvar>   pick the trigger method (default exec)
---   mwp_shot partial <0|1>        automatic shots during mwp_partial (default 1)
+--   mp_shot test        try both trigger methods 5 real s apart (check which one made a file)
+--   mp_shot             one shot after the delay (time to close the console)
+--   mp_shot now         one shot at once
+--   mp_shot <min>       a shot every <min> game minutes (first one after the delay), 0 = off
+--   mp_shot delay <s>   real seconds before a typed shot / test / series start (default 5)
+--   mp_shot method <exec|cvar>   pick the trigger method (default exec)
+--   mp_shot partial <0|1>        automatic shots during mp_partial (default 1)
 P.shotMethod = P.shotMethod or "exec"
 if P.shotPartial == nil then P.shotPartial = true end
 P.shotDelay = P.shotDelay or 5
@@ -336,7 +343,7 @@ function P.ShotLine(line)
 		return
 	elseif cmd == "partial" then
 		P.shotPartial = toBool(a[2], true)
-		log("shot during mwp_partial: %s", tostring(P.shotPartial))
+		log("shot during mp_partial: %s", tostring(P.shotPartial))
 		return
 	end
 	if P.shots then
@@ -356,7 +363,7 @@ function P.ShotLine(line)
 		every, P.shotMethod, P.shotDelay)
 end
 
--- mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]   (spike 2.8: partial blends)
+-- mp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]   (spike 2.8: partial blends)
 -- Question: when a new blend starts while another one is still running, does the engine blend on
 -- from the mixed state (then the director could mix profiles freely), or does it jump first?
 --   1. A instantly (force + RebuildClouds), wait 0.1 game h
@@ -415,10 +422,10 @@ function P.PartialLine(line)
 	local a = words(line)
 	partialStop("restarted")
 	if not a[1] or a[1] == "0" or a[1] == "off" then
-		log("Usage: mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1], 0 = off")
+		log("Usage: mp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1], 0 = off")
 		return
 	end
-	if not a[3] then log("Usage: mwp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]"); return end
+	if not a[3] then log("Usage: mp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]"); return end
 	for i = 1, 3 do
 		if not KNOWN[a[i]] then log("ERROR: '%s' is not a known profile", a[i]); return end
 	end
@@ -434,13 +441,13 @@ function P.PartialLine(line)
 	P.partial.timer = Script.SetTimer(5000, partialTick)
 end
 
--- mwp_rain (spike 0.4: wh_env_RainIntensityOverride, -1 = off)
+-- mp_rain (spike 0.4: wh_env_RainIntensityOverride, -1 = off)
 -- Questions: (a) does GetRainIntensity() report the override? (b) do rain visuals, sound, MoodyRain
 -- and wet surfaces follow small values (0.03-0.1)? (c) what happens when the weather sets rain while
 -- the override is on? (d) does the override replace or add to engine rain?
---   mwp_rain <value> [ramp_min=0]   set the override, optionally ramped over <ramp_min> game minutes
---   mwp_rain off                    back to -1 at once, keep logging for 2 real minutes (decay)
---   mwp_rain steps [hold_s=45]      RAIN_STEPS, then off; each held <hold_s> real s,
+--   mp_rain <value> [ramp_min=0]   set the override, optionally ramped over <ramp_min> game minutes
+--   mp_rain off                    back to -1 at once, keep logging for 2 real minutes (decay)
+--   mp_rain steps [hold_s=45]      RAIN_STEPS, then off; each held <hold_s> real s,
 --                                   a screenshot 15 s into every step
 -- Every 5 real s: target, cvar read-back, GetRainIntensity, RainCurrentAmount, game time.
 -- Turn the director off first (mw_off) so it does not change the profile mid-test.
@@ -538,22 +545,22 @@ function P.RainLine(line)
 		log("rain: override %.3f -> %.3f over %.0f game min (cvar before %s, rain %.3f) | %s",
 			from, to, P.rain.dur * 60, before, rain(), clockState())
 	else
-		log("Usage: mwp_rain <value> [ramp_min=0] | off | steps [hold_s=45]  (cvar now %s, rain %.3f)", before, rain())
+		log("Usage: mp_rain <value> [ramp_min=0] | off | steps [hold_s=45]  (cvar now %s, rain %.3f)", before, rain())
 		return
 	end
 	P.rain.timer = Script.SetTimer(0, rainTick)
 end
 
--- mwp_look (spike 0.2: what do the graphics menu and presets reset?)
+-- mp_look (spike 0.2: what do the graphics menu and presets reset?)
 -- The menu presets (Engine.pak Config/CVarGroups/sys_spec_*.cfg) only list quality cvars; this
 -- checks in game whether a menu change also touches the look cvars the atmosphere module would
 -- write. QUALITY cvars are only read (to see that the menu did change something), never written.
---   mwp_look            log every cvar (snapshot); missing ones show as "?"
---   mwp_look mark       write each LOOK_MARK cvar to its value at the first mark x 1.1 (remembered)
---   mwp_look diff       compare with the remembered base and marks: kept / reset to base / other
---   mwp_look reset      write the remembered base values back
---   mwp_look watch [sec=2]   log every change of look, quality and cutscene cvars (spike 0.3), 0 = off
---   mwp_look series <cvar> <v1> [v2 ..]   base, then each value for 8 real s with a screenshot at 5 s,
+--   mp_look            log every cvar (snapshot); missing ones show as "?"
+--   mp_look mark       write each LOOK_MARK cvar to its value at the first mark x 1.1 (remembered)
+--   mp_look diff       compare with the remembered base and marks: kept / reset to base / other
+--   mp_look reset      write the remembered base values back
+--   mp_look watch [sec=2]   log every change of look, quality and cutscene cvars (spike 0.3), 0 = off
+--   mp_look series <cvar> <v1> [v2 ..]   base, then each value for 8 real s with a screenshot at 5 s,
 --                       then the base again (look checks)
 local LOOK_MARK = {
 	"e_svoTI_SkyColorMultiplier", "e_svoTI_Saturation", "e_svoTI_DiffuseAmplifier",
@@ -583,7 +590,7 @@ local function cvarRead(name)
 	return tonumber(v), tostring(v)
 end
 
--- mwp_look watch [sec=2]: log every change of the look, quality and cutscene cvars (spike 0.3)
+-- mp_look watch [sec=2]: log every change of the look, quality and cutscene cvars (spike 0.3)
 local function lookWatchTick()
 	local w = P.lookWatch
 	if not w then return end
@@ -601,7 +608,7 @@ local function lookWatchTick()
 	w.timer = Script.SetTimer(w.sec * 1000, lookWatchTick)
 end
 
--- mwp_look series <cvar> <v1> [v2 ..]: hold each value 8 real s, screenshot after 5 s, then
+-- mp_look series <cvar> <v1> [v2 ..]: hold each value 8 real s, screenshot after 5 s, then
 -- restore the value from before the series (look checks such as the sign of SkyColorMultiplier)
 local function lookSeriesTick()
 	local sr = P.lookSeries
@@ -697,10 +704,10 @@ function P.LookLine(line)
 		if P.lookSeries and P.lookSeries.timer then Script.KillTimer(P.lookSeries.timer) end
 		local name = a[2]
 		local orig = name and cvarRead(name)
-		if not orig then log("Usage: mwp_look series <cvar> <v1> [v2 ..] (existing numeric cvar)"); return end
+		if not orig then log("Usage: mp_look series <cvar> <v1> [v2 ..] (existing numeric cvar)"); return end
 		local values = {}
 		for i = 3, #a do values[#values + 1] = tonumber(a[i]) end
-		if #values == 0 then log("Usage: mwp_look series <cvar> <v1> [v2 ..]"); return end
+		if #values == 0 then log("Usage: mp_look series <cvar> <v1> [v2 ..]"); return end
 		-- first value after 8 s so the console can be closed; the base is shot first for reference
 		table.insert(values, 1, orig)
 		P.lookSeries = { name = name, orig = orig, values = values, t = -1 }
@@ -708,35 +715,35 @@ function P.LookLine(line)
 			name, tostring(orig), #values - 1)
 		P.lookSeries.timer = Script.SetTimer(1000, lookSeriesTick)
 	else
-		log("Usage: mwp_look [snap|mark|diff|reset|watch [sec]|series <cvar> <v1> ..]")
+		log("Usage: mp_look [snap|mark|diff|reset|watch [sec]|series <cvar> <v1> ..]")
 	end
 end
 
-System.AddCCommand("mwp_look", "MoodyWeatherProbe.LookLine('%line')", "MWProbe: [snap|mark|diff|reset] look cvars vs. graphics menu (spike 0.2)")
-System.AddCCommand("mwp_rain","MoodyWeatherProbe.RainLine('%line')", "MWProbe: <value> [ramp_min] | off | steps [hold_s] rain override spike")
-System.AddCCommand("mwp_shot","MoodyWeatherProbe.ShotLine('%line')", "MWProbe: [now|test|<game_min>|delay <s>|method exec|cvar|partial 0|1] screenshots after a delay (default 5 s), 0 = off")
-System.AddCCommand("mwp_partial", "MoodyWeatherProbe.PartialLine('%line')", "MWProbe: <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1] partial blend spike, 0 = off")
-System.AddCCommand("mwp_dump", "MoodyWeatherProbe.Dump()", "MWProbe: EnvironmentModule/Calendar API + weather cvars")
-System.AddCCommand("mwp_hold", "MoodyWeatherProbe.HoldLine('%line')", "MWProbe: <profile> [every_h=1] [blend=3600] re-apply a profile, 0 = off")
-System.AddCCommand("mwp_cvar","MoodyWeatherProbe.CVarLine('%line')", "MWProbe: <cvar> [value] read or set a cvar")
-System.AddCCommand("mwp_set", "MoodyWeatherProbe.SetLine('%line')", "MWProbe: <profile> [blend] [force] [rebuild]")
-System.AddCCommand("mwp_watch", "MoodyWeatherProbe.Watch('%line')", "MWProbe: log game time + rain every [sec], 0 = off")
-log("loaded: mwp_dump, mwp_set, mwp_watch, mwp_cvar, mwp_hold, mwp_partial, mwp_shot, mwp_rain, mwp_look")
+P.Cmd("look", "LookLine('%line')", "[snap|mark|diff|reset] look cvars vs. graphics menu (spike 0.2)")
+P.Cmd("rain", "RainLine('%line')", "<value> [ramp_min] | off | steps [hold_s] rain override spike")
+P.Cmd("shot", "ShotLine('%line')", "[now|test|<game_min>|delay <s>|method exec|cvar|partial 0|1] screenshots after a delay (default 5 s), 0 = off")
+P.Cmd("partial", "PartialLine('%line')", "<A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1] partial blend spike, 0 = off")
+P.Cmd("dump", "Dump()", "EnvironmentModule/Calendar API + weather cvars")
+P.Cmd("hold", "HoldLine('%line')", "<profile> [every_h=1] [blend=3600] re-apply a profile, 0 = off")
+P.Cmd("cvar", "CVarLine('%line')", "<cvar> [value] read or set a cvar")
+P.Cmd("set", "SetLine('%line')", "<profile> [blend] [force] [rebuild]")
+P.Cmd("watch", "Watch('%line')", "log game time + rain every [sec], 0 = off")
+log("loaded: mp_dump, mp_set, mp_watch, mp_cvar, mp_hold, mp_partial, mp_shot, mp_rain, mp_look (old names mwp_* still work)")
 
--- mwp_snd: drizzle sound spike (FMOD events behind ATL triggers; can a drizzle get its own sound?).
---   mwp_snd list                        resolve candidate trigger / RTPC ids, player + aux proxy
---   mwp_snd play <trigger>              execute an ATL trigger on the player (follows the player)
---   mwp_snd stop [trigger]              stop one or all triggers started with play
---   mwp_snd rtpc <name> <v> [hold_s]    global RTPC (Sound.SetAudioRtpcValue); hold = re-set every 0.5 s
---   mwp_snd rtpcp <name> <v> [hold_s]   RTPC on the player's audio proxy (for triggers started with play)
---   mwp_snd occl Ignore|SingleRay|MultiRay  obstruction/occlusion ray mode of the player's audio proxy
---   mwp_snd offset <x> <y> <z>          move the player's audio proxy (entity space, metres)
+-- mp_snd: drizzle sound spike (FMOD events behind ATL triggers; can a drizzle get its own sound?).
+--   mp_snd list                        resolve candidate trigger / RTPC ids, player + aux proxy
+--   mp_snd play <trigger>              execute an ATL trigger on the player (follows the player)
+--   mp_snd stop [trigger]              stop one or all triggers started with play
+--   mp_snd rtpc <name> <v> [hold_s]    global RTPC (Sound.SetAudioRtpcValue); hold = re-set every 0.5 s
+--   mp_snd rtpcp <name> <v> [hold_s]   RTPC on the player's audio proxy (for triggers started with play)
+--   mp_snd occl Ignore|SingleRay|MultiRay  obstruction/occlusion ray mode of the player's audio proxy
+--   mp_snd offset <x> <y> <z>          move the player's audio proxy (entity space, metres)
 -- Trigger / RTPC names: Data\IPL_GameData.pak -> Libs/GameAudio/*.xml.
 do
-	local P = MoodyWeatherProbe
+	local P = MoodyProbe
 	local function slog(fmt, ...)
 		local ok, msg = pcall(string.format, fmt, ...)
-		System.LogAlways("[MWProbe] " .. (ok and msg or tostring(fmt)))
+		System.LogAlways("[MoodyProbe] " .. (ok and msg or tostring(fmt)))
 	end
 	local function scall(fn, ...)
 		if type(fn) ~= "function" then return false, "missing" end
@@ -858,20 +865,19 @@ do
 			local ok, err = scall(p and p.SetAudioProxyOffset, p, v, sProxy(p))
 			slog("snd offset %.2f %.2f %.2f on player proxy: %s", v.x, v.y, v.z, ok and "ok" or tostring(err))
 		else
-			slog("Usage: mwp_snd list | play <trigger> | stop [trigger] | rtpc <name> <v> [hold_s] | rtpcp <name> <v> [hold_s] | occl Ignore|SingleRay|MultiRay | offset <x> <y> <z>")
+			slog("Usage: mp_snd list | play <trigger> | stop [trigger] | rtpc <name> <v> [hold_s] | rtpcp <name> <v> [hold_s] | occl Ignore|SingleRay|MultiRay | offset <x> <y> <z>")
 		end
 	end
 
-	System.AddCCommand("mwp_snd", "MoodyWeatherProbe.SndLine('%line')",
-		"MWProbe: list | play <trigger> | stop [trigger] | rtpc|rtpcp <name> <value> [hold_s] drizzle sound spike")
-	slog("loaded: mwp_snd")
+	P.Cmd("snd", "SndLine('%line')", "list | play <trigger> | stop [trigger] | rtpc|rtpcp <name> <value> [hold_s] drizzle sound spike")
+	slog("loaded: mp_snd")
 end
 
 -- Session log for long play runs: a heartbeat line every [sec] real seconds (started automatically on every
--- OnGameplayStarted, timers die on a load) and mwp_note for marking a moment. Every line carries the real
+-- OnGameplayStarted, timers die on a load) and mp_note for marking a moment. Every line carries the real
 -- time, so "it crashed at 14:20" / "I saw X" can be matched to the weather and rain state in kcd.log.
---   mwp_beat [sec=60]     heartbeat interval, 0 = off
---   mwp_note <text>       your note + full state now, and a screenshot after the shot delay (close the console)
+--   mp_beat [sec=60]     heartbeat interval, 0 = off
+--   mp_note <text>       your note + full state now, and a screenshot after the shot delay (close the console)
 P.beatSec = P.beatSec or 60
 P.noteCount = P.noteCount or 0
 P.ft = P.ft or {}
@@ -956,12 +962,12 @@ end
 function P.BeatLine(line)
 	local a = words(line)
 	P.beatSec = math.max(0, toNum(a[1], 60))
-	beatStart("mwp_beat")
+	beatStart("mp_beat")
 end
 
 function P.NoteLine(line)
 	local text = tostring(line or ""):gsub('"', ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if text == "" or text:match("^%%line") then log("Usage: mwp_note <text>"); return end
+	if text == "" or text:match("^%%line") then log("Usage: mp_note <text>"); return end
 	P.noteCount = P.noteCount + 1
 	local n = P.noteCount
 	log("NOTE #%d: %s", n, text)
@@ -978,7 +984,7 @@ function P:OnGameplayStarted()
 end
 
 pcall(UIAction.RegisterEventSystemListener, P, "System", "OnGameplayStarted", "OnGameplayStarted")
-System.AddCCommand("mwp_beat", "MoodyWeatherProbe.BeatLine('%line')", "MWProbe: [sec=60] heartbeat with real time, weather, rain, player, fps; 0 = off")
-System.AddCCommand("mwp_note", "MoodyWeatherProbe.NoteLine('%line')", "MWProbe: <text> note with the full state now + a screenshot after the shot delay")
+P.Cmd("beat", "BeatLine('%line')", "[sec=60] heartbeat with real time, weather, rain, player, fps; 0 = off")
+P.Cmd("note", "NoteLine('%line')", "<text> note with the full state now + a screenshot after the shot delay")
 if gameTime() >= 0 then beatStart("mod loaded") end
-log("loaded: mwp_beat, mwp_note")
+log("loaded: mp_beat, mp_note")

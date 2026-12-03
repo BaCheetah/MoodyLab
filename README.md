@@ -10,23 +10,23 @@ Both tools are plain Lua mods for the `Mods` folder. They run without `-devmode`
 
 ## Tools
 
-### MoodyWeatherProbe (`src/probe`, mod id `moodyweatherprobe`, tag `[MWProbe]`)
-A probe for the game's weather and look systems. The measured results are in MoodyWeather's [docs/FINDINGS.md](https://github.com/BaCheetah/MoodyWeather/blob/main/docs/FINDINGS.md).
+### MoodyProbe (`src/probe`, mod id `moodyprobe`, tag `[MoodyProbe]`)
+A probe for the game's weather and look systems. The measured results are in MoodyWeather's [docs/FINDINGS.md](https://github.com/BaCheetah/MoodyWeather/blob/main/docs/FINDINGS.md). Called MoodyWeatherProbe until 2026-12-03: the findings quote the old names `mwp_*`, which still work as aliases.
 
 | Command | What it does |
 |---|---|
-| `mwp_dump` | List the `EnvironmentModule` / `Calendar` functions and the weather cvars |
-| `mwp_set <profile> [blend=0] [force=1] [rebuild=1]` | Call `EnvironmentModule.BlendTimeOfDay` directly |
-| `mwp_watch [sec]` | Log game time, rain intensity and clock state (paused, faked TOD, time ratio, time jumps); 0 = off |
-| `mwp_cvar <name> [value]` | Read a cvar, or set it and read it back |
-| `mwp_hold <profile> [every_h=1] [blend=3600]` | Re-apply a profile every few game hours; 0 = off |
-| `mwp_partial <A> <B> <C> [at] [blend_h] [blendC_h]` | Start a blend to C while A → B is still running |
-| `mwp_rain <value> [ramp_min] \| off \| steps [hold_s]` | Rain override spike (`wh_env_RainIntensityOverride`) that logs the read-back and the rain amount every 5 s |
-| `mwp_look [snap\|mark\|diff\|reset\|watch [sec]\|series <cvar> <v1> ..]` | Look cvars vs. graphics menu, cvar change watch, value series with one screenshot per value |
-| `mwp_shot [now\|test\|<game_min>\|delay <s>\|method\|partial]` | Screenshots (`r_GetScreenShot 1`), logged with time, blend phase and rain |
-| `mwp_snd list\|play\|stop\|rtpc\|rtpcp` | Sound spike: vanilla ATL triggers on the player, and RTPCs |
-| `mwp_beat [sec=60]` | Heartbeat for long play runs: real time, game time, clock state, rain (and MoodyRain `p1.y`), override, director profile / situation / drizzle, indoors, position, pitch, fps. Starts by itself on every game start and load; `0` = off |
-| `mwp_note <text>` | Your note plus the full state at that moment, and a screenshot after the shot delay |
+| `mp_dump` | List the `EnvironmentModule` / `Calendar` functions and the weather cvars |
+| `mp_set <profile> [blend=0] [force=1] [rebuild=1]` | Call `EnvironmentModule.BlendTimeOfDay` directly |
+| `mp_watch [sec]` | Log game time, rain intensity and clock state (paused, faked TOD, time ratio, time jumps); 0 = off |
+| `mp_cvar <name> [value]` | Read a cvar, or set it and read it back |
+| `mp_hold <profile> [every_h=1] [blend=3600]` | Re-apply a profile every few game hours; 0 = off |
+| `mp_partial <A> <B> <C> [at] [blend_h] [blendC_h]` | Start a blend to C while A → B is still running |
+| `mp_rain <value> [ramp_min] \| off \| steps [hold_s]` | Rain override spike (`wh_env_RainIntensityOverride`) that logs the read-back and the rain amount every 5 s |
+| `mp_look [snap\|mark\|diff\|reset\|watch [sec]\|series <cvar> <v1> ..]` | Look cvars vs. graphics menu, cvar change watch, value series with one screenshot per value |
+| `mp_shot [now\|test\|<game_min>\|delay <s>\|method\|partial]` | Screenshots (`r_GetScreenShot 1`), logged with time, blend phase and rain |
+| `mp_snd list\|play\|stop\|rtpc\|rtpcp` | Sound spike: vanilla ATL triggers on the player, and RTPCs |
+| `mp_beat [sec=60]` | Heartbeat for long play runs: real time, game time, clock state, rain (and MoodyRain `p1.y`), override, director profile / situation / drizzle, indoors, position, pitch, fps. Starts by itself on every game start and load; `0` = off |
+| `mp_note <text>` | Your note plus the full state at that moment, and a screenshot after the shot delay |
 
 ### MoodyBench (`src/bench`, mod id `moodybench`, tag `[MoodyBench]`)
 A fair A/B frame-time logger. It switches a cvar back and forth between two values (A B A B … A) and records frame times for each phase. Each B phase is compared with the mean of the A phases on either side, which cancels out slow drift. Phases in which the camera moves are marked invalid, so stand still and do not look around during a run.
@@ -69,7 +69,7 @@ python -I tools/build_mod.py all --game "C:\Program Files (x86)\Steam\steamapps\
 ## Repository layout
 | Path | Purpose |
 |---|---|
-| `src/probe/` | MoodyWeatherProbe: `moodyweatherprobe.lua` + `mod.manifest` |
+| `src/probe/` | MoodyProbe: `moodyprobe.lua` + `mod.manifest` |
 | `src/bench/` | MoodyBench: `moodybench.lua` + `mod.manifest` |
 | `tools/build_mod.py` | Pack and install a tool |
 | `tools/_moodykit/` | Shared build pipeline, a generated copy of the MoodySuite toolkit (edit it there, not here) |

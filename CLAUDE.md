@@ -11,7 +11,7 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 - **Public (GitHub mirror), pseudonymous repo** (`BaCheetah/MoodyLab`). Commits run as `BaCheetah <bacheetah@proton.me>` (local git config). Real names, private e-mail addresses and local paths never go into the repo; machine paths and notes belong in the git-ignored `CLAUDE.local.md` and `notes/`.
 - **Remotes**: `origin` = private Gitea repo (the main repo: push here). Gitea push-mirrors every push (branches and tags) to the public GitHub repo `BaCheetah/MoodyLab`. Never push to GitHub directly; the remote `github` is fetch-only and the mirror would overwrite it.
 - Sister projects (measured facts live there, not here):
-  - **MoodyWeather** (`..\MoodyWeather`): Lua weather director. Probe results: its `docs/FINDINGS.md`, plan and spikes: `docs/PLAN.md` (both quote `mwp_*` commands, so keep command names stable).
+  - **MoodyWeather** (`..\MoodyWeather`): Lua weather director. Probe results: its `docs/FINDINGS.md`, plan and spikes: `docs/PLAN.md` (both quote the old `mwp_*` names: the probe keeps them as console aliases, so never reuse an old name).
   - **MoodyRain** (`..\MoodyRain`): rain shader engine pak; its `CLAUDE.md` documents the shader build (ShaderCacheGen, `pak.cfg`).
   - **MoodyClouds** (`..\MoodyClouds`, released 1.0.0): volumetric cloud shader on the vanilla `Clouds.cfx`. `mb_start` / `mb_mode` are the presets of its old local prototype (adaptive raymarching on top of BohemianSkies).
 
@@ -21,7 +21,7 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 
 ## 2. Code style
 - Code, comments, docs and log lines in English.
-- Log tags: `[MWProbe]` (probe), `[MoodyBench]` (bench). Console prefixes: `mwp_`, `mb_`.
+- Log tags: `[MoodyProbe]` (probe), `[MoodyBench]` (bench). Console prefixes: `mp_`, `mb_`.
 
 ## 3. KCD2 Lua mod mechanics
 - A mod = `Mods\<modid>\mod.manifest` + `Mods\<modid>\Data\<modid>.pak` (zip, root `data\`). Lua in `Scripts/Mods/*.lua` runs at game start, without -devmode. Mod ids go into `Mods\mod_order.txt`.
@@ -31,7 +31,7 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 - Syntax check before a build: `moody lint` from the MoodySuite folder (MoodyKit, LuaJIT via `pip install lupa`; checks every `src/**/*.lua` of the suite, or the files given). Runtime errors still only show in game (look for each tool's `loaded` log line).
 
 ## 4. Layout & build
-- `src/probe/` — **MoodyWeatherProbe** (mod id `moodyweatherprobe`): weather API, profile blends, rain override, look cvars, screenshots, sound spikes. Moved here from MoodyWeather with its git history. Screenshots: `Saved Games\kingdomcome2\screenshots\`, 2560×1440; downscale with ffmpeg (`-vf scale=800:-1`) before reading.
+- `src/probe/` — **MoodyProbe** (mod id `moodyprobe`): weather API, profile blends, rain override, look cvars, screenshots, sound spikes. Moved here from MoodyWeather with its git history; named MoodyWeatherProbe (`mwp_*`, `[MWProbe]`) until 2026-12-03, the old command names still work as aliases. Screenshots: `Saved Games\kingdomcome2\screenshots\`, 2560×1440; downscale with ffmpeg (`-vf scale=800:-1`) before reading.
 - `src/bench/` — **MoodyBench** (mod id `moodybench`): A/B frame-time runs on any cvar (`mb_ab`), raw watcher (`mb_watch`), cloud prototype presets (`mb_start`, `mb_mode`).
 - `tools/build_mod.py <probe|bench|all> [--game <KCD2 folder>] [--no-install] [--uninstall]` — packs `dist\<modid>\`, installs into `<game>\Mods\<modid>` (+ `mod_order.txt`); refuses while `KingdomCome.exe` runs. Game folder from `--game` or `KCD2_GAME`.
 - **Pipeline code**: `tools/_moodykit/luamod.py` is a generated copy of MoodySuite `moodykit/luamod.py` (`moody vendor`): change it there, never in the copy; `tools/build_mod.py` only lists the mods.
