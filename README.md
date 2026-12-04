@@ -49,7 +49,7 @@ Remote eyes for tuning with HDR output on, where `r_GetScreenShot` clips everyth
 | Command | What it does |
 |---|---|
 | `python -I tools/obs_ws.py info` | OBS version, video settings, record folder, inputs |
-| `python -I tools/obs_ws.py shot [-s "Game Capture"] [-w 1280]` | Source screenshot (PNG, converted to SDR by OBS) into `captures/` |
+| `python -I tools/obs_ws.py shot [-s "Game Capture"] [-w 1280] [--pq]` | Source screenshot (PNG) into `captures/`. With OBS in Rec.2100 PQ the PNG holds PQ code values and looks flat; `--pq` adds `<name>_view.png`, decoded by `hdr_view.py` |
 | `python -I tools/obs_ws.py series <every_s> <count> [-w 1280]` | Screenshot series for time resolution |
 | `python -I tools/obs_ws.py clip <s> --frames <every_s> [--keep]` | Record, extract a review frame + nits stats every N s, then delete the recording |
 | `python -I tools/obs_ws.py rec start\|stop\|status` | Plain recording control |

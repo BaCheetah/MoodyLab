@@ -4,8 +4,11 @@ Password: environment variable OBS_WS_PASSWORD, else read from OBS's own
 %APPDATA%\obs-studio\plugin_config\obs-websocket\config.json (never printed).
 
   python -I obs_ws.py info                         version, video settings, record dir, sources
-  python -I obs_ws.py shot [-s "Game Capture"] [-w 1280] [-o out.png]
-  python -I obs_ws.py series <every_s> <count> [-s ..] [-w ..] [-d dir]
+  python -I obs_ws.py shot [-s "Game Capture"] [-w 1280] [-o out.png] [--pq [--white 300] [--peak 1000]]
+  python -I obs_ws.py series <every_s> <count> [-s ..] [-w ..] [-d dir] [--pq ..]
+                                                   --pq: OBS canvas in Rec.2100 PQ writes PQ code values into
+                                                   the 8-bit PNG (looks flat); also write <name>_view.png,
+                                                   decoded and tone-mapped by hdr_view.py
   python -I obs_ws.py rec start|stop|status
   python -I obs_ws.py clip <seconds>               start, wait, stop; prints the file path
   python -I obs_ws.py clip <s> --frames <every_s> [-d dir] [--keep] [--white 300] [--peak 1000]
@@ -128,6 +131,18 @@ def wait_closed(path, timeout=20):
     return False
 
 
+def pq_view(path, width, white, peak):
+    """<name>_view.png next to an 8-bit PQ screenshot (hdr_view.py --pq); returns its path and the nits line."""
+    viewer = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hdr_view.py")
+    out = os.path.splitext(path)[0] + "_view.png"
+    r = subprocess.run([sys.executable, "-I", viewer, path, "--pq", "--white", str(white), "--peak", str(peak),
+                        "--width", str(width or 100000), "-o", out], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"hdr_view failed: {r.stderr.strip()[-300:]}")
+    stats = [l for l in r.stdout.splitlines() if l.startswith("nits")]
+    return out, stats[0] if stats else ""
+
+
 def clip_frames(path, sec, every, out_dir, width, white, peak, keep):
     """Review frames from a PQ recording via hdr_view.py, then delete the recording unless keep."""
     if not wait_closed(path):
@@ -173,8 +188,9 @@ def main():
     ap.add_argument("-d", "--dir", default="captures")
     ap.add_argument("--frames", type=float, default=0, help="clip: extract a review frame every N s")
     ap.add_argument("--keep", action="store_true", help="clip: keep the recording after extracting")
-    ap.add_argument("--white", type=float, default=300, help="clip: nits shown as SDR white (OBS SDR white level)")
-    ap.add_argument("--peak", type=float, default=1000, help="clip: display peak nits")
+    ap.add_argument("--pq", action="store_true", help="shot/series: also write a decoded _view.png (PQ canvas)")
+    ap.add_argument("--white", type=float, default=300, help="clip/--pq: nits shown as SDR white (OBS SDR white level)")
+    ap.add_argument("--peak", type=float, default=1000, help="clip/--pq: display peak nits")
     a = ap.parse_args()
     obs = OBS(password=os.environ.get("OBS_WS_PASSWORD") or config_password())
     stamp = lambda: time.strftime("%Y%m%d_%H%M%S") + f"_{int(time.time() * 1000) % 1000:03d}"
@@ -186,6 +202,9 @@ def main():
     elif a.cmd == "shot":
         p, dt = shot(obs, a.source, a.width, a.out or os.path.join(a.dir, f"obs_{stamp()}.png"))
         print(f"{p}  ({dt * 1000:.0f} ms)")
+        if a.pq:
+            v, stats = pq_view(p, a.width, a.white, a.peak)
+            print(f"{v}  {stats}")
     elif a.cmd == "series":
         every, count = float(a.args[0]), int(a.args[1])
         os.makedirs(a.dir, exist_ok=True)
@@ -193,6 +212,8 @@ def main():
         for i in range(count):
             p, dt = shot(obs, a.source, a.width, os.path.join(a.dir, f"obs_{stamp()}.png"))
             print(f"{i + 1}/{count} {p} ({dt * 1000:.0f} ms)", flush=True)
+            if a.pq:
+                print(f"    {pq_view(p, a.width, a.white, a.peak)[0]}", flush=True)
             time.sleep(max(0, t0 + (i + 1) * every - time.time()))
     elif a.cmd == "rec":
         sub = (a.args or ["status"])[0]
