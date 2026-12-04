@@ -95,7 +95,8 @@ Run from the repo root while OBS records the game (Rec.2100 PQ). Output goes to 
 
 | Command | What it does |
 |---|---|
-| `python -I tools/obs_ws.py shot -w 1280` | Quick look: SDR PNG of the "Game Capture" source (~0.5 s, ~1.6 MB) |
+| `python -I tools/obs_ws.py shot -w 1280` | Quick look: SDR PNG of the "Game Capture" source (~0.5 s, ~1.6 MB), tone-mapped by OBS |
+| `python -I tools/obs_ws.py shot -w 1280 --nits` | The same plus a 1 s recording: `<name>_view.png` and exact nits stats, recording deleted |
 | `python -I tools/obs_ws.py series 2 30 -w 1280` | 30 quick looks, one every 2 real s |
 | `python -I tools/obs_ws.py clip 3 --frames 1` | 3 s HDR recording, a review PNG + nits stats per second, recording deleted afterwards (`--keep` keeps it) |
 | `python -I tools/hdr_view.py <clip> --at <s> --false` | One frame + false-colour nits map |
@@ -165,7 +166,7 @@ Each recipe gives its setup, the commands, what to watch, and the result so far.
 - **Screenshots with HDR output on** (`r_HDROutput 1`): `r_GetScreenShot` writes the HDR frame into the 8-bit JPG without tone mapping, so everything above SDR white clips (2026-12-02: 64 % pure white in a noon shot vs. 9.7 % in SDR, same spot). Such shots do not show what the HDR screen shows. There is no JPG quality cvar (fixed `ScreenShot_*.jpg`, 1.5–6 MB each).
 - **Engine HDR capture is broken**: `wh_r_HDRCaptureFileFormat EXR|JXR` + `r_HDRCapture 1` logs "Taking an HDR screen shot" and creates `Saved Games\kingdomcome2\hdrcaptures\`, but writes no file (tested in SDR and HDR, 2026-12-02).
 - **Do not use `e_ScreenShot` for `mp_shot`**: the multi-frame high-res shot (`e_ScreenShotWidth/Height`) wrote `screenshots\HiRes\00000.tga` (uncompressed, 2.7 MB at 1280×720, TGA despite JPG) and killed the open console.
-- **HDR review path**: OBS (Rec.2100 PQ, P010) records clean HDR; frames from those recordings can be measured and converted for review. Under HDR, use OBS instead of `mp_shot`. Quick still: `python -I tools/obs_ws.py shot -w 1280 --pq`. With OBS in Rec.2100 PQ the source screenshot PNG holds PQ code values (looks flat and grey); `--pq` also writes `<name>_view.png`, decoded and tone-mapped by `hdr_view.py`, plus a nits line. Sky and clouds show there where `r_GetScreenShot` gave a pure white sky even at 19.3 h (2026-12-04).
+- **HDR review path**: OBS (Rec.2100 PQ, P010) records clean HDR; frames from those recordings can be measured and converted for review. Under HDR, use OBS instead of `mp_shot`. Quick still: `python -I tools/obs_ws.py shot -w 1280` (add `--nits` for exact nits from a 1 s recording). Sky and clouds show there where `r_GetScreenShot` gave a pure white sky even at 19.3 h (2026-12-04). Since the Game Capture source runs on Rec.2100 PQ (`rgb10a2_space = 2100pq`, 2026-12-04), OBS tone-maps the source screenshot to SDR itself (about gamma 2.2 + Reinhard, ~245 nits = 1.0; highlights never reach 255): look at the PNG as it is. The old `--pq` decode read it as PQ and showed ~4x the real nits; it now refuses.
 - **Director vs. probe**: the director re-applies its profile every game hour, so run `mw_off` before probe weather tests and `mw_on` afterwards.
 - **Rain override is not saved**: after a restart it reads -1 again, so a crash mid-test leaves nothing behind (§12).
 - **Optional arguments** use `%line`: a missing argument falls back to its default, and nothing is refused.

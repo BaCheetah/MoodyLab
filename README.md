@@ -44,13 +44,14 @@ Example: `mb_ab r_VolumetricCloudsRaymarchStepNum 96 64 8 6`. A negative delta m
 Remote eyes for tuning with HDR output on, where `r_GetScreenShot` clips everything above SDR white. Python 3.10+ standard library (`hdr_view.py` also needs numpy) and ffmpeg on `PATH`.
 
 - `obs_ws.py` is a minimal obs-websocket v5 client. Enable it in OBS (Tools → WebSocket Server Settings). The password comes from `OBS_WS_PASSWORD` or OBS's own websocket `config.json`, and is never printed.
-- `hdr_view.py` turns an HDR source into an SDR review image plus luminance stats in nits (and an optional false-colour nits map): a frame of a PQ recording (e.g. OBS set to Rec.2100 PQ), an EXR, or an 8-bit PQ image.
+- `hdr_view.py` turns an HDR source into an SDR review image plus luminance stats in nits (and an optional false-colour nits map): a frame of a PQ recording (e.g. OBS set to Rec.2100 PQ), an EXR, or an 8-bit PQ image. OBS source screenshots are no PQ images (see `shot` below).
+- OBS setup for the game: Game Capture properties → colour space for RGB10A2 surfaces = Rec. 2100 (PQ). On the default (sRGB) OBS misreads the game's HDR swapchain and every recording comes out dim and flat.
 
 | Command | What it does |
 |---|---|
 | `python -I tools/obs_ws.py info` | OBS version, video settings, record folder, inputs |
-| `python -I tools/obs_ws.py shot [-s "Game Capture"] [-w 1280] [--pq]` | Source screenshot (PNG) into `captures/`. With OBS in Rec.2100 PQ the PNG holds PQ code values and looks flat; `--pq` adds `<name>_view.png`, decoded by `hdr_view.py` |
-| `python -I tools/obs_ws.py series <every_s> <count> [-w 1280]` | Screenshot series for time resolution |
+| `python -I tools/obs_ws.py shot [-s "Game Capture"] [-w 1280] [--nits]` | Source screenshot (PNG) into `captures/`: an SDR view image (with the Game Capture source on Rec.2100 PQ, OBS tone-maps the HDR game into it; highlights are compressed, so it gives no exact nits). `--nits` also records 1 s and writes `<name>_view.png` + exact nits from that recording (deleted afterwards) |
+| `python -I tools/obs_ws.py series <every_s> <count> [-w 1280] [--nits]` | Screenshot series for time resolution |
 | `python -I tools/obs_ws.py clip <s> --frames <every_s> [--keep]` | Record, extract a review frame + nits stats every N s, then delete the recording |
 | `python -I tools/obs_ws.py rec start\|stop\|status` | Plain recording control |
 | `python -I tools/hdr_view.py <clip.mp4> --at <s> [--white 300] [--peak 1000] [--false]` | One frame of a PQ recording as review PNG + nits stats |
