@@ -58,7 +58,7 @@ Remote eyes for tuning with HDR output on, where `r_GetScreenShot` clips everyth
 `captures/` is git-ignored.
 
 ### Video edit (`tools/cut.py`)
-An edit list (TOML) becomes a finished video with ffmpeg: clips, cuts / dissolves / fades through black, titles and lower thirds, a moving before/after wipe, audio beds and optional music, loudness normalised to −14 LUFS. Two timelines: `sdr` (BT.709, H.264) and `pq` (BT.2020 PQ, HEVC Main10 with HDR10 metadata; SDR sources are mapped to paper white, titles drawn at paper white). The field list is in the script's header. Needs ffmpeg with zscale and numpy (`dedupe`).
+An edit list (TOML) becomes a finished video with ffmpeg: clips, cuts / dissolves / fades through black, titles and lower thirds, a moving before/after wipe, audio beds and optional music, loudness normalised to −14 LUFS. Two timelines: `sdr` (BT.709) and `pq` (BT.2020 PQ, 10 bit with HDR10 metadata; SDR sources are mapped to paper white, titles drawn at paper white). Encoder: AV1 on an NVIDIA GPU (`av1_nvenc`) when available, else H.264 / HEVC on the CPU (`--enc gpu|cpu|auto`). The field list is in the script's header. Needs ffmpeg with zscale and numpy (`dedupe`).
 
 | Command | What it does |
 |---|---|

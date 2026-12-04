@@ -1,22 +1,26 @@
 """cut.py - edit list (TOML) -> finished video with ffmpeg: clips, transitions, titles, A/B wipes, audio.
 
 Two timelines:
-  sdr  BT.709, 8 bit, H.264 (libx264), for review and SDR uploads
-  pq   BT.2020 PQ (HDR10), 10 bit, HEVC (libx265) with HDR10 metadata, for HDR uploads. SDR sources are mapped
+  sdr  BT.709, 8 bit, for review and SDR uploads
+  pq   BT.2020 PQ (HDR10), 10 bit, with HDR10 metadata, for HDR uploads. SDR sources are mapped
        up with their white at `paper_white` nits; titles are drawn at paper white too. PQ sources pass through.
 A PQ source in an sdr timeline is tone-mapped down (zscale + tonemap, white at `sdr_white` of the source).
+Encoder (`--enc`, edit field `enc`): gpu = AV1 on an NVIDIA GPU (av1_nvenc, p7, constant quality `cq`), cpu =
+H.264 (libx264, sdr) / HEVC (libx265, pq) at `crf`; auto (default) = gpu when av1_nvenc works, else cpu. Also for
+the dedupe output.
 
-  cut.py build EDIT.toml [-o OUT] [--mode sdr|pq] [--keep]   segments (FFV1, lossless) -> joined -> encoded
+  cut.py build EDIT.toml [-o OUT] [--mode sdr|pq] [--enc E] [--keep]   segments (FFV1) -> joined -> encoded
   cut.py check VIDEO                                         black / frozen stretches, repeated frames, loudness
   cut.py sheet VIDEO [--every 2] [-o SHEET.jpg]              one frame every N s, tiled (PQ is tone-mapped)
   cut.py thumb STILL --title T [--sub S] [-o thumb.jpg]      1280x720 thumbnail with a title
-  cut.py dedupe CLIP [-o OUT] [--thr X]                      OBS recording of a fixed-step render (the game
+  cut.py dedupe CLIP [-o OUT] [--thr X] [--frames N]         OBS recording of a fixed-step render (the game
                                                               slower than OBS's 60 fps) -> every game frame once,
-                                                              60 fps, colour (PQ) kept; see the HDR guide
+                                                              60 fps, colour (PQ) kept; N (render frame count,
+                                                              default from the shot's json) caps and checks it
 
 Edit list (paths relative to the TOML file):
   [output]   width, height, fps, mode ("sdr" | "pq"), font, paper_white (nits, 203), sdr_white (nits, 203),
-             crf, audio_lufs (-14), music (file, optional), music_gain (dB), music_fade (s)
+             enc ("auto" | "gpu" | "cpu"), cq (gpu, 19), crf (cpu), audio_lufs (-14), music (file, optional), music_gain (dB), music_fade (s)
   [[item]]   one of
              clip = "file"          in, out (s, source time), or dur
              ab = ["a", "b"]        same move twice (before / after): a moving vertical wipe, labels ab_labels
@@ -38,6 +42,64 @@ import tomllib
 
 FONT_DEFAULT = 'C:/Windows/Fonts/constan.ttf'
 MASTER_DISPLAY = 'G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)'  # P3 D65 1000 nits
+MAX_CLL = '1000,400'
+_GPU = None
+
+
+def gpu_ok():
+    """True when ffmpeg can encode AV1 on an NVIDIA GPU (one-frame test, cached)."""
+    global _GPU
+    if _GPU is None:
+        _GPU = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=256x144:d=0.1',
+                               '-frames:v', '1', '-c:v', 'av1_nvenc', '-f', 'null', '-'],
+                              capture_output=True).returncode == 0
+    return _GPU
+
+
+def use_gpu(enc):
+    if enc == 'cpu':
+        return False
+    if enc == 'gpu' and not gpu_ok():
+        raise SystemExit('av1_nvenc does not work here (driver / GPU / ffmpeg build): use --enc cpu')
+    return gpu_ok()
+
+
+def video_enc(pq, gpu, cq=19, crf=None, hdr10=False):
+    """Video encoder arguments. gpu: AV1 on NVENC at constant quality cq (lower = better); cpu: libx264 (SDR) /
+    libx265 (PQ) at crf. hdr10: x265 writes the HDR10 SEI itself; for AV1 add_hdr10() puts it in afterwards."""
+    pix = 'p010le' if pq else 'yuv420p'
+    if gpu:
+        v = ['-c:v', 'av1_nvenc', '-preset', 'p7', '-tune', 'hq', '-rc', 'vbr', '-cq', str(cq), '-b:v', '0',
+             '-multipass', '2', '-spatial-aq', '1', '-temporal-aq', '1', '-rc-lookahead', '32', '-pix_fmt', pix]
+    elif pq:
+        x265 = 'colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc'
+        if hdr10:
+            x265 = 'hdr10=1:repeat-headers=1:%s:master-display=%s:max-cll=%s' % (x265, MASTER_DISPLAY, MAX_CLL)
+        v = ['-c:v', 'libx265', '-preset', 'medium', '-crf', str(16 if crf is None else crf),
+             '-pix_fmt', 'yuv420p10le', '-tag:v', 'hvc1', '-x265-params', x265]
+    else:
+        v = ['-c:v', 'libx264', '-preset', 'slow', '-crf', str(14 if crf is None else crf), '-profile:v', 'high',
+             '-pix_fmt', 'yuv420p']
+    tags = ['bt2020', 'smpte2084', 'bt2020nc'] if pq else ['bt709', 'bt709', 'bt709']
+    return v + ['-color_primaries', tags[0], '-color_trc', tags[1], '-colorspace', tags[2]]
+
+
+def tag_frames(pq):
+    """Filter that tags the frames with their colour space. ffmpeg 8+ encoders take the colour description from
+    the frames; untagged frames (a rawvideo pipe, some filter outputs) end up 'unknown' in the stream even with
+    -color_trc / -color_primaries set (av1_nvenc; x265 wrote its own from x265-params)."""
+    if pq:
+        return 'setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv'
+    return 'setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv'
+
+
+def add_hdr10(path):
+    """Stream copy with the HDR10 static metadata (mastering display, MaxCLL / MaxFALL) on the video stream:
+    ffmpeg takes them only as input options, so they go in with a remux after the encode."""
+    tmp = path + '.tmp' + os.path.splitext(path)[1]
+    run(['ffmpeg', '-v', 'error', '-y', '-mastering_display', MASTER_DISPLAY, '-content_light', MAX_CLL,
+         '-i', path, '-map', '0', '-c', 'copy', '-movflags', '+faststart', tmp])
+    os.replace(tmp, path)
 
 
 def run(args, **kw):
@@ -86,6 +148,8 @@ class Edit:
         self.paper = float(o.get('paper_white', 203))
         self.sdr_white = float(o.get('sdr_white', 203))
         self.crf = int(o.get('crf', 14 if self.mode == 'sdr' else 16))
+        self.cq = int(o.get('cq', 19))
+        self.enc = o.get('enc', 'auto')
         self.lufs = float(o.get('audio_lufs', -14))
         self.music = self.path(o['music']) if o.get('music') else None
         self.music_gain, self.music_fade = float(o.get('music_gain', -3)), float(o.get('music_fade', 3))
@@ -236,7 +300,7 @@ def audio_graph(edit, total, first_input):
     return ins, fc, count > 1
 
 
-def build(path, out=None, mode=None, keep=False):
+def build(path, out=None, mode=None, keep=False, enc=None):
     edit = Edit(path, mode)
     work = os.path.join(edit.base, '_cut_' + os.path.splitext(os.path.basename(path))[0])
     os.makedirs(work, exist_ok=True)
@@ -262,25 +326,22 @@ def build(path, out=None, mode=None, keep=False):
         fc.append('%s[%d:v]xfade=transition=%s:duration=%.4f:offset=%.4f[x%d]' % (prev, k, tr, td, off, k))
         prev = '[x%d]' % k
         total += d - td
-    vlabel = prev if len(segs) > 1 else '[0:v]'
+    fc.append('%s%s[vout]' % (prev if len(segs) > 1 else '[0:v]', tag_frames(edit.mode == 'pq')))
+    vlabel = '[vout]'
     a_ins, a_fc, has_audio = audio_graph(edit, total, len(segs))
-    graph = ';'.join(fc + [a_fc]) if fc else a_fc
+    graph = ';'.join(fc + [a_fc])
     out = out or os.path.join(edit.base, os.path.splitext(os.path.basename(path))[0] + '_%s.mp4' % edit.mode)
-    if edit.mode == 'sdr':
-        venc = ['-c:v', 'libx264', '-preset', 'slow', '-crf', str(edit.crf), '-profile:v', 'high',
-                '-pix_fmt', 'yuv420p', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709']
-    else:
-        venc = ['-c:v', 'libx265', '-preset', 'medium', '-crf', str(edit.crf), '-pix_fmt', 'yuv420p10le', '-tag:v',
-                'hvc1', '-x265-params',
-                'hdr10=1:repeat-headers=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:'
-                'master-display=%s:max-cll=1000,400' % MASTER_DISPLAY,
-                '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc']
+    pq, gpu = edit.mode == 'pq', use_gpu(enc or edit.enc)
+    venc = video_enc(pq, gpu, edit.cq, edit.crf, hdr10=True)
     run(['ffmpeg', '-v', 'error', '-y'] + ins + a_ins +
         ['-filter_complex', graph, '-map', vlabel, '-map', '[aout]'] + venc +
         ['-r', str(edit.fps), '-c:a', 'aac', '-b:a', '320k', '-movflags', '+faststart', out])
+    if pq and gpu:
+        add_hdr10(out)
     if not keep:
         shutil.rmtree(work)
-    print('%s  %.1f s  %s%s' % (out, total, edit.mode, '' if has_audio else '  (silent: no audio beds)'))
+    print('%s  %.1f s  %s  %s%s' % (out, total, edit.mode, 'AV1 (GPU)' if gpu else 'x264/x265 (CPU)',
+                                    '' if has_audio else '  (silent: no audio beds)'))
     return out
 
 
@@ -338,7 +399,19 @@ def thumb(still, title, sub=None, out=None, font=FONT_DEFAULT):
 
 # ---------------------------------------------------------------- dedupe (HDR capture path)
 
-def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True):
+def render_frames(path):
+    """Frame count of the fixed-step render an OBS copy belongs to: showcase.py writes NN_<shot>_<pass>.json
+    (key `frames`) next to NN_<shot>_<pass>_obs.mp4."""
+    base = os.path.splitext(path)[0]
+    meta = (base[:-4] if base.endswith('_obs') else base) + '.json'
+    try:
+        with open(meta, encoding='utf-8') as f:
+            return int(json.load(f).get('frames') or 0) or None
+    except (OSError, ValueError):
+        return None
+
+
+def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True, enc='auto', frames=None):
     """Keep one copy of every game frame in an OBS recording of a fixed-step render. The game (throttled by
     capture_frames) renders slower than OBS records, so each game frame shows up 1-3 times; repeats differ only
     by encoder noise. Frame differences on a 320x180 luma are bimodal; the split is found in log space."""
@@ -350,7 +423,9 @@ def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True):
     a = np.frombuffer(raw, np.uint16).reshape(-1, h, w).astype(np.float32) / 65535
     d = np.abs(np.diff(a, axis=0)).mean(axis=(1, 2)) * 1000
     if thr is None:  # Otsu on log10 of the differences
-        x = np.log10(d + 1e-4)
+        # bit-identical repeats (d ~ 0, the encoder copied the frame) would form a third cluster and pull the
+        # split below the noisy repeats: they are repeats anyway, leave them out of the search
+        x = np.log10(d[d > 1e-3] + 1e-4)
         hist, edges = np.histogram(x, bins=64)
         mids = (edges[:-1] + edges[1:]) / 2
         best, thr_l = -1, mids[0]
@@ -370,23 +445,50 @@ def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True):
         inside = np.nonzero(med >= 2)[0]
         if len(inside):
             keep = keep[inside[0] + 1:inside[-1] + 1]
+    # the render's frame count (showcase.py result json, or --frames): an upper bound and the check. More
+    # candidates than game frames = noise above the threshold: keep the n largest steps. Fewer = frames OBS never
+    # saw (two game frames inside one OBS interval: the game ran too fast / unevenly), they cannot be recovered.
+    n = frames or render_frames(path)
+    keep, filled = [int(k) for k in keep], 0
+    if n and len(keep) > n:
+        first, rest = keep[0], np.array(keep[1:])
+        top = rest[np.argsort(d[rest - 1])[::-1][:n - 1]]
+        keep = [first] + sorted(int(k) for k in top)
+    elif n and len(keep) < n and len(keep) > 10:
+        # frames that differ from their neighbour less than the encoder noise (a move easing out, slow clouds)
+        # are not found by any threshold. The game runs at a steady pace while capturing, so a gap of k times
+        # the usual cadence holds k-1 unseen frames: put them at the expected positions, up to n in all.
+        cad = float(np.median(np.diff(keep)))
+        out_ = [keep[0]]
+        for a_, b_ in zip(keep, keep[1:]):
+            k = int(round((b_ - a_) / cad)) if cad >= 3 else 1  # a steady pace only (jpg capture, ~8)
+            for j in range(1, k):
+                if len(keep) + filled < n:  # room left
+                    out_.append(int(round(a_ + j * (b_ - a_) / k)))
+                    filled += 1
+            out_.append(b_)
+        keep = out_
     gaps = np.diff(keep)
     print('%s: %d OBS frames -> %d game frames (threshold %.3f); gaps %s'
-          % (path, len(a), len(keep), thr, dict(zip(*np.unique(gaps, return_counts=True)))))
+          % (path, len(a), len(keep), thr, {int(k): int(v) for k, v in zip(*np.unique(gaps, return_counts=True))}))
+    if n:
+        miss = n - len(keep)
+        print('render: %d frames; %d found by difference, %d placed by cadence; %s'
+              % (n, len(keep) - filled, filled, 'complete' if miss <= 0 else
+                 '%d missing (%.1f %%): the motion jumps there (game too fast for OBS: render slower, jpg capture)'
+                 % (miss, 100.0 * miss / n)))
     out = out or os.path.splitext(path)[0] + '_dedup.mkv'
     info = probe(path)
     pix = 'yuv420p10le' if info['pq'] else 'yuv420p'
     fsize = info['w'] * info['h'] * 3 // 2 * (2 if info['pq'] else 1)
-    venc = (['-c:v', 'ffv1', '-level', '3', '-slices', '16', '-g', '1'] if lossless else
-            ['-c:v', 'libx265', '-preset', 'medium', '-crf', '12'] +
-            (['-x265-params', 'colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc'] if info['pq'] else []))
-    tags = (['-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc'] if info['pq']
-            else [])
+    # an intermediate for the edit: high quality (cq 14 / crf 12), the edit encodes again
+    venc = (['-c:v', 'ffv1', '-level', '3', '-slices', '16', '-g', '1', '-pix_fmt', pix] if lossless else
+            video_enc(info['pq'], use_gpu(enc), cq=14, crf=12))
     dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', path, '-an', '-f', 'rawvideo', '-pix_fmt', pix, '-'],
                            stdout=subprocess.PIPE)
     enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', pix, '-s',
-                            '%dx%d' % (info['w'], info['h']), '-r', str(fps), '-i', '-'] + venc +
-                           ['-pix_fmt', pix] + tags + [out], stdin=subprocess.PIPE)
+                            '%dx%d' % (info['w'], info['h']), '-r', str(fps), '-i', '-', '-vf', tag_frames(info['pq'])] + venc +
+                           [out], stdin=subprocess.PIPE)
     want, n = set(int(k) for k in keep), 0
     while True:
         buf = dec.stdout.read(fsize)
@@ -410,6 +512,7 @@ def main():
     p.add_argument('-o', '--out')
     p.add_argument('--mode', choices=['sdr', 'pq'])
     p.add_argument('--keep', action='store_true', help='keep the FFV1 segments')
+    p.add_argument('--enc', choices=['auto', 'gpu', 'cpu'], help='encoder (default: the edit list, else auto)')
     p = sub.add_parser('check')
     p.add_argument('video')
     p = sub.add_parser('sheet')
@@ -427,9 +530,11 @@ def main():
     p.add_argument('--thr', type=float)
     p.add_argument('--lossless', action='store_true')
     p.add_argument('--all', action='store_true', help='keep the free-running frames before / after the render')
+    p.add_argument('--enc', choices=['auto', 'gpu', 'cpu'], default='auto')
+    p.add_argument('--frames', type=int, help='frames of the render (default: from NN_<shot>_<pass>.json)')
     a = ap.parse_args()
     if a.cmd == 'build':
-        build(a.edit, a.out, a.mode, a.keep)
+        build(a.edit, a.out, a.mode, a.keep, a.enc)
     elif a.cmd == 'check':
         check(a.video)
     elif a.cmd == 'sheet':
@@ -437,7 +542,7 @@ def main():
     elif a.cmd == 'thumb':
         thumb(a.still, a.title, a.sub, a.out)
     else:
-        dedupe(a.clip, a.out, a.thr, lossless=a.lossless, window=not a.all)
+        dedupe(a.clip, a.out, a.thr, lossless=a.lossless, window=not a.all, enc=a.enc, frames=a.frames)
 
 
 if __name__ == '__main__':
