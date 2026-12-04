@@ -2,9 +2,9 @@
 
 # MoodyLab
 
-Dev tools for the Moody mods for *Kingdom Come: Deliverance II* ([MoodyWeather](https://github.com/BaCheetah/MoodyWeather), [MoodyRain](https://github.com/BaCheetah/MoodyRain)). These are console tools for measuring and testing the game. Players do not need them, and they are not released on Nexus.
+Dev tools for the Moody mods for *Kingdom Come: Deliverance II* ([MoodyWeather](https://github.com/BaCheetah/MoodyWeather), [MoodyRain](https://github.com/BaCheetah/MoodyRain), [MoodyClouds](https://github.com/BaCheetah/MoodyClouds)). These are console tools for measuring and testing the game. Players do not need them, and they are not released on Nexus.
 
-Both tools are plain Lua mods for the `Mods` folder. They run without `-devmode` and write everything to `kcd.log` in the game folder.
+The two in-game tools (MoodyProbe, MoodyBench) are plain Lua mods for the `Mods` folder. They run without `-devmode` and write everything to `kcd.log` in the game folder.
 
 **Cheat sheet:** [docs/CHEATSHEET.md](docs/CHEATSHEET.md) lists every command (director, probe, bench, MoodyRain debug) and the test recipes used so far.
 
@@ -86,5 +86,7 @@ python -I tools/build_mod.py all --game "C:\Program Files (x86)\Steam\steamapps\
 | `tools/build_mod.py` | Pack and install a tool |
 | `tools/_moodykit/` | Shared build pipeline, a generated copy of the MoodySuite toolkit (edit it there, not here) |
 | `tools/obs_ws.py`, `tools/hdr_view.py` | OBS remote capture and HDR review images |
+| `tools/cut.py` | Edit list (TOML) to a finished SDR / HDR10 video, checks, contact sheets, thumbnails |
+| `docs/CHEATSHEET.md` | Every command of the suite and the test recipes |
 
 No Warhorse game files are stored here.

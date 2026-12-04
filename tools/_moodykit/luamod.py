@@ -100,16 +100,17 @@ def check_release(repo, src, version):
 
 
 def release_zip(repo, name, mod_id, dist, version):
-    """<Name>-<VERSION>.zip with <Name>_README.txt, <Name>_CHANGELOG.md and Mods/<modid>/ (users extract it into the
-    game folder). '-unreleased' while CHANGELOG.md has changes after the release on top ('## Unreleased'): a dev
-    build must never overwrite the zip of the released version."""
+    """<Name>-<VERSION>.zip holding only Mods/<modid>/ (users extract it into the game folder): manifest, pak and the
+    docs (README.txt, CHANGELOG.md) all in the mod folder, so nothing lands in the game root and deleting the folder
+    removes every file. '-unreleased' while CHANGELOG.md has changes after the release on top ('## Unreleased'): a
+    dev build must never overwrite the zip of the released version."""
     heads = [l.strip() for l in open(os.path.join(repo, 'CHANGELOG.md'), encoding='utf-8') if l.startswith('## ')]
     suffix = '' if heads and heads[0] == '## ' + version else '-unreleased'
     path = os.path.join(repo, 'dist', '%s-%s%s.zip' % (name, version, suffix))
-    docs = [('release/README.txt', name + '_README.txt'), ('CHANGELOG.md', name + '_CHANGELOG.md')]
+    docs = [('release/README.txt', 'README.txt'), ('CHANGELOG.md', 'CHANGELOG.md')]
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
         for rel, arc in docs:
-            z.write(os.path.join(repo, rel), arc)
+            z.write(os.path.join(repo, rel), 'Mods/%s/%s' % (mod_id, arc))
         z.write(os.path.join(dist, 'mod.manifest'), 'Mods/%s/mod.manifest' % mod_id)
         z.write(os.path.join(dist, 'Data', mod_id + '.pak'), 'Mods/%s/Data/%s.pak' % (mod_id, mod_id))
     return path
