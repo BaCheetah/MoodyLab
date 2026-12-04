@@ -1,0 +1,444 @@
+"""cut.py - edit list (TOML) -> finished video with ffmpeg: clips, transitions, titles, A/B wipes, audio.
+
+Two timelines:
+  sdr  BT.709, 8 bit, H.264 (libx264), for review and SDR uploads
+  pq   BT.2020 PQ (HDR10), 10 bit, HEVC (libx265) with HDR10 metadata, for HDR uploads. SDR sources are mapped
+       up with their white at `paper_white` nits; titles are drawn at paper white too. PQ sources pass through.
+A PQ source in an sdr timeline is tone-mapped down (zscale + tonemap, white at `sdr_white` of the source).
+
+  cut.py build EDIT.toml [-o OUT] [--mode sdr|pq] [--keep]   segments (FFV1, lossless) -> joined -> encoded
+  cut.py check VIDEO                                         black / frozen stretches, repeated frames, loudness
+  cut.py sheet VIDEO [--every 2] [-o SHEET.jpg]              one frame every N s, tiled (PQ is tone-mapped)
+  cut.py thumb STILL --title T [--sub S] [-o thumb.jpg]      1280x720 thumbnail with a title
+  cut.py dedupe CLIP [-o OUT] [--thr X]                      OBS recording of a fixed-step render (the game
+                                                              slower than OBS's 60 fps) -> every game frame once,
+                                                              60 fps, colour (PQ) kept; see the HDR guide
+
+Edit list (paths relative to the TOML file):
+  [output]   width, height, fps, mode ("sdr" | "pq"), font, paper_white (nits, 203), sdr_white (nits, 203),
+             crf, audio_lufs (-14), music (file, optional), music_gain (dB), music_fade (s)
+  [[item]]   one of
+             clip = "file"          in, out (s, source time), or dur
+             ab = ["a", "b"]        same move twice (before / after): a moving vertical wipe, labels ab_labels
+             card = true            black card, dur
+             common: trans ("cut" | "dissolve" | "fade_black", into this item), trans_dur (s),
+                     title, sub (centred title, fades), lower (lower third, first `lower_dur` s)
+  [[audio]]  src, at (timeline s), in (source s), dur, gain (dB), fade (s)
+
+Standard library only; ffmpeg + ffprobe on PATH (zscale, xfade, maskedmerge, drawtext, loudnorm).
+"""
+import argparse
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+
+FONT_DEFAULT = 'C:/Windows/Fonts/constan.ttf'
+MASTER_DISPLAY = 'G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)'  # P3 D65 1000 nits
+
+
+def run(args, **kw):
+    r = subprocess.run(args, **kw)
+    if r.returncode:
+        raise SystemExit('ffmpeg failed (%d): %s' % (r.returncode, ' '.join(str(a) for a in args)[:600]))
+    return r
+
+
+def probe(path):
+    out = subprocess.run(['ffprobe', '-v', 'error', '-show_entries',
+                          'stream=codec_type,width,height,r_frame_rate,color_transfer,pix_fmt:format=duration',
+                          '-of', 'json', path], capture_output=True, text=True, check=True).stdout
+    data = json.loads(out)
+    v = next((s for s in data['streams'] if s['codec_type'] == 'video'), {})
+    return {'w': v.get('width'), 'h': v.get('height'), 'pq': v.get('color_transfer') == 'smpte2084',
+            'dur': float(data['format'].get('duration', 0)), 'audio': any(s['codec_type'] == 'audio'
+                                                                         for s in data['streams'])}
+
+
+def pq_code(nits):
+    """ST 2084 inverse EOTF: nits -> signal 0..1."""
+    m1, m2, c1, c2, c3 = 2610 / 16384, 2523 / 4096 * 128, 3424 / 4096, 2413 / 4096 * 32, 2392 / 4096 * 32
+    y = (max(nits, 0) / 10000.0) ** m1
+    return ((c1 + c2 * y) / (1 + c3 * y)) ** m2
+
+
+def esc(text):
+    return (text.replace('\\', '\\\\').replace(':', '\\:').replace("'", "\u2019").replace('%', '\\%')
+            .replace(',', '\\,'))
+
+
+def font_arg(font):
+    return font.replace('\\', '/').replace(':', '\\:')
+
+
+class Edit:
+    def __init__(self, path, mode=None):
+        with open(path, 'rb') as f:
+            data = tomllib.load(f)
+        self.base = os.path.dirname(os.path.abspath(path))
+        o = data.get('output', {})
+        self.w, self.h, self.fps = int(o.get('width', 2560)), int(o.get('height', 1440)), int(o.get('fps', 60))
+        self.mode = mode or o.get('mode', 'sdr')
+        self.font = o.get('font', FONT_DEFAULT)
+        self.paper = float(o.get('paper_white', 203))
+        self.sdr_white = float(o.get('sdr_white', 203))
+        self.crf = int(o.get('crf', 14 if self.mode == 'sdr' else 16))
+        self.lufs = float(o.get('audio_lufs', -14))
+        self.music = self.path(o['music']) if o.get('music') else None
+        self.music_gain, self.music_fade = float(o.get('music_gain', -3)), float(o.get('music_fade', 3))
+        self.items = data.get('item', [])
+        self.audio = data.get('audio', [])
+
+    def path(self, p):
+        return p if os.path.isabs(p) else os.path.join(self.base, p)
+
+    # colour: text colour and the per-source conversion into the timeline
+    def text_color(self):
+        if self.mode == 'sdr':
+            return 'white'
+        v = round(pq_code(self.paper) * 255)
+        return '0x%02x%02x%02x' % (v, v, v)
+
+    def to_timeline(self, pq_src):
+        """Filter chain that brings one source into the timeline's colour and format."""
+        if self.mode == 'sdr':
+            if not pq_src:
+                return 'format=yuv420p'
+            # PQ -> linear (1.0 = sdr_white nits) -> tone map -> BT.709
+            return ('zscale=tin=smpte2084:min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=%g,format=gbrpf32le,'
+                    'tonemap=mobius:param=0.3:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv,format=yuv420p'
+                    % self.sdr_white)
+        if pq_src:
+            return 'format=yuv420p10le'
+        # SDR (BT.709 / sRGB-ish) -> linear (1.0 = paper white) -> BT.2020 PQ
+        return ('zscale=tin=bt709:min=bt709:pin=bt709:rin=tv:t=linear:p=bt709:m=gbr:npl=%g,format=gbrpf32le,'
+                'zscale=pin=bt709:tin=linear:min=gbr:p=bt2020:t=smpte2084:m=bt2020nc:r=tv:npl=%g,format=yuv420p10le'
+                % (self.paper, self.paper))
+
+    def pix(self):
+        return 'yuv420p' if self.mode == 'sdr' else 'yuv420p10le'
+
+    def norm(self, pq_src):
+        return ('fps=%d,scale=%d:%d:flags=lanczos,setsar=1,%s'
+                % (self.fps, self.w, self.h, self.to_timeline(pq_src)))
+
+    def texts(self, item, dur):
+        """drawtext filters for title / sub / lower third with soft fades."""
+        out, col, f = [], self.text_color(), font_arg(self.path(self.font) if not os.path.isabs(self.font)
+                                                      else self.font)
+        h = self.h
+
+        def fade(a, b, fd=0.8):
+            return ("alpha='if(lt(t,%.3f),0,if(lt(t,%.3f),(t-%.3f)/%.3f,if(lt(t,%.3f),1,"
+                    "if(lt(t,%.3f),(%.3f-t)/%.3f,0))))'" % (a, a + fd, a, fd, b - fd, b, b, fd))
+        if item.get('title'):
+            a, b = float(item.get('title_at', 0.6)), float(item.get('title_end', dur - 0.4))
+            y = '(h-text_h)/2' if not item.get('sub') else '(h/2)-text_h-%d' % (h // 90)
+            out.append("drawtext=fontfile='%s':text='%s':fontsize=%d:fontcolor=%s:x=(w-text_w)/2:y=%s:%s:"
+                       "shadowcolor=black@0.6:shadowx=2:shadowy=2" % (f, esc(item['title']), h // 11, col, y, fade(a, b)))
+            if item.get('sub'):
+                out.append("drawtext=fontfile='%s':text='%s':fontsize=%d:fontcolor=%s:x=(w-text_w)/2:y=(h/2)+%d:%s:"
+                           "shadowcolor=black@0.6:shadowx=2:shadowy=2"
+                           % (f, esc(item["sub"]), h // 24, col, h // 50, fade(a + 0.6, b)))
+        if item.get('lower'):
+            a = float(item.get('lower_at', 0.8))
+            b = min(dur - 0.3, a + float(item.get('lower_dur', 4.0)))
+            out.append("drawtext=fontfile='%s':text='%s':fontsize=%d:fontcolor=%s:x=w*0.06:y=h*0.84:%s:"
+                       "shadowcolor=black@0.7:shadowx=2:shadowy=2" % (f, esc(item['lower']), h // 26, col, fade(a, b)))
+        return out
+
+    def ab_labels(self, item):
+        f = font_arg(self.font)
+        la, lb = item.get('ab_labels', ['Vanilla', 'MoodySuite'])
+        col, s = self.text_color(), self.h // 32
+        return ["drawtext=fontfile='%s':text='%s':fontsize=%d:fontcolor=%s:x=w*0.03:y=h*0.04:"
+                "shadowcolor=black@0.7:shadowx=2:shadowy=2" % (f, esc(la), s, col),
+                "drawtext=fontfile='%s':text='%s':fontsize=%d:fontcolor=%s:x=w*0.97-text_w:y=h*0.04:"
+                "shadowcolor=black@0.7:shadowx=2:shadowy=2" % (f, esc(lb), s, col)]
+
+
+def seg_encode(edit):
+    return ['-an', '-c:v', 'ffv1', '-level', '3', '-slices', '16', '-g', '1', '-pix_fmt', edit.pix()]
+
+
+def item_dur(edit, item):
+    if item.get('card'):
+        return float(item.get('dur', 4))
+    if 'dur' in item:
+        return float(item['dur'])
+    src = item['clip'] if 'clip' in item else item['ab'][0]
+    end = float(item.get('out', probe(edit.path(src))['dur']))
+    return end - float(item.get('in', 0))
+
+
+def build_segment(edit, i, item, dst):
+    dur = item_dur(edit, item)
+    t_in = float(item.get('in', 0))
+    texts = edit.texts(item, dur)
+    if item.get('card'):
+        src = ['-f', 'lavfi', '-i', 'color=c=black:s=%dx%d:r=%d:d=%.3f' % (edit.w, edit.h, edit.fps, dur)]
+        chain = ','.join(['format=%s' % edit.pix()] + texts)
+        run(['ffmpeg', '-v', 'error', '-y'] + src + ['-vf', chain, '-t', '%.3f' % dur] + seg_encode(edit) + [dst])
+        return dur
+    if 'clip' in item:
+        p = edit.path(item['clip'])
+        chain = ','.join([edit.norm(probe(p)['pq'])] + texts)
+        run(['ffmpeg', '-v', 'error', '-y', '-ss', '%.3f' % t_in, '-t', '%.3f' % dur, '-i', p, '-vf', chain,
+             '-frames:v', str(round(dur * edit.fps))] + seg_encode(edit) + [dst])
+        return dur
+    # A/B: a soft-edged vertical wipe that travels from 85 % to 15 % and back across the item, divider line
+    a, b = edit.path(item['ab'][0]), edit.path(item['ab'][1])
+    rgb = 'gbrp' if edit.mode == 'sdr' else 'gbrp10le'
+    x = "W*(0.5+0.35*cos(2*PI*t/%.3f))" % dur
+    fc = ('[0:v]%s,format=%s[a];[1:v]%s,format=%s[b];'
+          'color=c=black:s=%dx%d:r=%d:d=%.3f,format=%s[m0];color=c=white:s=%dx%d:r=%d:d=%.3f,format=%s[m1];'
+          '[m0][m1]overlay=x=\'%s\':y=0:eval=frame[m];[a][b][m]maskedmerge[ab];'
+          'color=c=white:s=4x%d:r=%d:d=%.3f,format=%s[line];[ab][line]overlay=x=\'%s-2\':y=0:eval=frame,'
+          'format=%s%s[v]'
+          % (edit.norm(probe(a)['pq']), rgb, edit.norm(probe(b)['pq']), rgb,
+             edit.w, edit.h, edit.fps, dur, rgb, edit.w, edit.h, edit.fps, dur, rgb, x,
+             edit.h, edit.fps, dur, rgb, x, edit.pix(),
+             ''.join(',' + t for t in edit.ab_labels(item) + texts)))
+    run(['ffmpeg', '-v', 'error', '-y', '-ss', '%.3f' % t_in, '-t', '%.3f' % dur, '-i', a,
+         '-ss', '%.3f' % t_in, '-t', '%.3f' % dur, '-i', b, '-filter_complex', fc, '-map', '[v]',
+         '-frames:v', str(round(dur * edit.fps))] + seg_encode(edit) + [dst])
+    return dur
+
+
+def audio_graph(edit, total, first_input):
+    """Inputs + filter for the audio beds (and music): one stereo track of `total` s, loudness-normalised."""
+    ins, parts, n = [], [], first_input
+    for a in edit.audio:
+        src = edit.path(a['src'])
+        dur = float(a.get('dur', 10))
+        fade = float(a.get('fade', 1.5))
+        ins += ['-ss', '%.3f' % float(a.get('in', 0)), '-t', '%.3f' % dur, '-i', src]
+        at = int(float(a.get('at', 0)) * 1000)
+        parts.append('[%d:a]aformat=sample_rates=48000:channel_layouts=stereo,afade=t=in:d=%.2f,'
+                     'afade=t=out:st=%.3f:d=%.2f,volume=%gdB,adelay=%d|%d[a%d]'
+                     % (n, fade, max(0, dur - fade), fade, float(a.get('gain', 0)), at, at, n))
+        n += 1
+    if edit.music:
+        ins += ['-i', edit.music]
+        parts.append('[%d:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:%.3f,afade=t=in:d=%.2f,'
+                     'afade=t=out:st=%.3f:d=%.2f,volume=%gdB[a%d]'
+                     % (n, total, edit.music_fade, max(0, total - edit.music_fade), edit.music_fade,
+                        edit.music_gain, n))
+        n += 1
+    ins += ['-f', 'lavfi', '-t', '%.3f' % total, '-i', 'anullsrc=r=48000:cl=stereo']
+    labels = ''.join('[a%d]' % k for k in range(first_input, n)) + '[%d:a]' % n
+    count = n - first_input + 1
+    fc = ';'.join(parts + ['%samix=inputs=%d:duration=longest:normalize=0,atrim=0:%.3f,'
+                           'loudnorm=I=%g:TP=-1:LRA=11[aout]' % (labels, count, total, edit.lufs)])
+    return ins, fc, count > 1
+
+
+def build(path, out=None, mode=None, keep=False):
+    edit = Edit(path, mode)
+    work = os.path.join(edit.base, '_cut_' + os.path.splitext(os.path.basename(path))[0])
+    os.makedirs(work, exist_ok=True)
+    segs = []
+    for i, item in enumerate(edit.items):
+        dst = os.path.join(work, 'seg%03d.mkv' % i)
+        dur = build_segment(edit, i, item, dst)
+        kind = 'card' if item.get('card') else 'ab' if 'ab' in item else 'clip'
+        print('segment %02d %-4s %5.2f s  %s' % (i, kind, dur, item.get('clip') or item.get('title') or
+                                                  item.get('lower') or ' / '.join(item.get('ab', []))))
+        segs.append((dst, dur, item.get('trans', 'cut'), float(item.get('trans_dur', 1.0))))
+    # join: xfade chain (a cut is a one-frame xfade)
+    ins, fc, prev, total = [], [], '[0:v]', segs[0][1]
+    for k, (p, d, _t, _td) in enumerate(segs):
+        ins += ['-i', p]
+    for k in range(1, len(segs)):
+        _, d, trans, td = segs[k]
+        if trans == 'cut':
+            td, tr = 1.0 / edit.fps, 'fade'
+        else:
+            tr = {'dissolve': 'fade', 'fade_black': 'fadeblack'}.get(trans, trans)
+        off = total - td
+        fc.append('%s[%d:v]xfade=transition=%s:duration=%.4f:offset=%.4f[x%d]' % (prev, k, tr, td, off, k))
+        prev = '[x%d]' % k
+        total += d - td
+    vlabel = prev if len(segs) > 1 else '[0:v]'
+    a_ins, a_fc, has_audio = audio_graph(edit, total, len(segs))
+    graph = ';'.join(fc + [a_fc]) if fc else a_fc
+    out = out or os.path.join(edit.base, os.path.splitext(os.path.basename(path))[0] + '_%s.mp4' % edit.mode)
+    if edit.mode == 'sdr':
+        venc = ['-c:v', 'libx264', '-preset', 'slow', '-crf', str(edit.crf), '-profile:v', 'high',
+                '-pix_fmt', 'yuv420p', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709']
+    else:
+        venc = ['-c:v', 'libx265', '-preset', 'medium', '-crf', str(edit.crf), '-pix_fmt', 'yuv420p10le', '-tag:v',
+                'hvc1', '-x265-params',
+                'hdr10=1:repeat-headers=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:'
+                'master-display=%s:max-cll=1000,400' % MASTER_DISPLAY,
+                '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc']
+    run(['ffmpeg', '-v', 'error', '-y'] + ins + a_ins +
+        ['-filter_complex', graph, '-map', vlabel, '-map', '[aout]'] + venc +
+        ['-r', str(edit.fps), '-c:a', 'aac', '-b:a', '320k', '-movflags', '+faststart', out])
+    if not keep:
+        shutil.rmtree(work)
+    print('%s  %.1f s  %s%s' % (out, total, edit.mode, '' if has_audio else '  (silent: no audio beds)'))
+    return out
+
+
+# ---------------------------------------------------------------- checks
+
+def check(path):
+    info = probe(path)
+    r = subprocess.run(['ffmpeg', '-v', 'info', '-i', path, '-vf',
+                        'blackdetect=d=0.4:pix_th=0.05,freezedetect=n=0.0005:d=1.5,mpdecimate=hi=64*4:lo=64*2:frac=0.1',
+                        '-af', 'ebur128=peak=true', '-f', 'null', '-'], capture_output=True, text=True)
+    log = r.stderr
+    lines = [ln for ln in log.splitlines() if 'black_start' in ln or 'freeze_start' in ln or 'freeze_duration' in ln]
+    frames = [ln for ln in log.splitlines() if ln.startswith('frame=')]
+    summary = log[log.rfind('Summary:'):] if 'Summary:' in log else ''
+    print('%s: %.2f s, %sx%s, %s' % (path, info['dur'], info['w'], info['h'], 'PQ' if info['pq'] else 'SDR'))
+    print('black / frozen stretches: %d' % len(lines))
+    for ln in lines[:20]:
+        print('  ' + ln.split(']')[-1].strip())
+    kept = frames[-1].split('frame=')[1].split()[0] if frames else '?'
+    print('frames after mpdecimate (near-repeats dropped): %s of %d' % (kept, round(info['dur'] * 60)))
+    for ln in summary.splitlines():
+        if 'I:' in ln or 'Peak:' in ln or 'LRA:' in ln:
+            print('  loudness ' + ln.strip())
+
+
+def sheet(path, every=2.0, out=None, width=480, cols=6):
+    info = probe(path)
+    tm = ('zscale=tin=smpte2084:min=bt2020nc:pin=bt2020:rin=tv:t=linear:npl=203,format=gbrpf32le,'
+          'tonemap=mobius:param=0.3,zscale=p=bt709:t=bt709:m=bt709:r=tv,format=yuv420p,') if info['pq'] else ''
+    n = max(1, int(info['dur'] // every))
+    rows = math.ceil(n / cols)
+    out = out or os.path.splitext(path)[0] + '_sheet.jpg'
+    run(['ffmpeg', '-v', 'error', '-y', '-i', path, '-vf',
+         "%sfps=1/%g,scale=%d:-1,drawtext=fontfile='%s':text='%%{pts\\:hms}':x=8:y=8:fontsize=18:fontcolor=white:"
+         "box=1:boxcolor=black@0.5,tile=%dx%d" % (tm, every, width, font_arg('C:/Windows/Fonts/arial.ttf'), cols, rows),
+         '-frames:v', '1', '-q:v', '3', out])
+    print(out)
+    return out
+
+
+def thumb(still, title, sub=None, out=None, font=FONT_DEFAULT):
+    out = out or os.path.splitext(still)[0] + '_thumb.jpg'
+    f = font_arg(font)
+    vf = ("scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,"
+          "drawbox=y=ih*0.62:w=iw:h=ih*0.38:color=black@0.35:t=fill,"
+          "drawtext=fontfile='%s':text='%s':fontsize=118:fontcolor=white:x=(w-text_w)/2:y=h*0.66:"
+          "shadowcolor=black@0.8:shadowx=4:shadowy=4" % (f, esc(title)))
+    if sub:
+        vf += (",drawtext=fontfile='%s':text='%s':fontsize=44:fontcolor=white:x=(w-text_w)/2:y=h*0.86:"
+               "shadowcolor=black@0.8:shadowx=3:shadowy=3" % (f, esc(sub)))
+    run(['ffmpeg', '-v', 'error', '-y', '-i', still, '-vf', vf, '-frames:v', '1', '-q:v', '2', out])
+    print(out, '%d KB' % (os.path.getsize(out) // 1024))
+    return out
+
+
+# ---------------------------------------------------------------- dedupe (HDR capture path)
+
+def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True):
+    """Keep one copy of every game frame in an OBS recording of a fixed-step render. The game (throttled by
+    capture_frames) renders slower than OBS records, so each game frame shows up 1-3 times; repeats differ only
+    by encoder noise. Frame differences on a 320x180 luma are bimodal; the split is found in log space."""
+    import numpy as np
+    w, h = 320, 180
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-an', '-vf',
+                          'scale=%d:%d:flags=area,format=gray16le' % (w, h), '-f', 'rawvideo', '-'],
+                         capture_output=True, check=True).stdout
+    a = np.frombuffer(raw, np.uint16).reshape(-1, h, w).astype(np.float32) / 65535
+    d = np.abs(np.diff(a, axis=0)).mean(axis=(1, 2)) * 1000
+    if thr is None:  # Otsu on log10 of the differences
+        x = np.log10(d + 1e-4)
+        hist, edges = np.histogram(x, bins=64)
+        mids = (edges[:-1] + edges[1:]) / 2
+        best, thr_l = -1, mids[0]
+        for k in range(1, 64):
+            w0, w1 = hist[:k].sum(), hist[k:].sum()
+            if not w0 or not w1:
+                continue
+            m0, m1 = (hist[:k] * mids[:k]).sum() / w0, (hist[k:] * mids[k:]).sum() / w1
+            v = w0 * w1 * (m0 - m1) ** 2
+            if v > best:
+                best, thr_l = v, mids[k]
+        thr = 10 ** thr_l
+    keep = [0] + [i + 1 for i in np.nonzero(d > thr)[0]]
+    if window:  # only the fixed-step stretch: there each game frame spans >= 2 OBS frames (median of 9 gaps)
+        g = np.diff(keep)
+        med = np.array([np.median(g[max(0, k - 4):k + 5]) for k in range(len(g))])
+        inside = np.nonzero(med >= 2)[0]
+        if len(inside):
+            keep = keep[inside[0] + 1:inside[-1] + 1]
+    gaps = np.diff(keep)
+    print('%s: %d OBS frames -> %d game frames (threshold %.3f); gaps %s'
+          % (path, len(a), len(keep), thr, dict(zip(*np.unique(gaps, return_counts=True)))))
+    out = out or os.path.splitext(path)[0] + '_dedup.mkv'
+    info = probe(path)
+    pix = 'yuv420p10le' if info['pq'] else 'yuv420p'
+    fsize = info['w'] * info['h'] * 3 // 2 * (2 if info['pq'] else 1)
+    venc = (['-c:v', 'ffv1', '-level', '3', '-slices', '16', '-g', '1'] if lossless else
+            ['-c:v', 'libx265', '-preset', 'medium', '-crf', '12'] +
+            (['-x265-params', 'colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc'] if info['pq'] else []))
+    tags = (['-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc'] if info['pq']
+            else [])
+    dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', path, '-an', '-f', 'rawvideo', '-pix_fmt', pix, '-'],
+                           stdout=subprocess.PIPE)
+    enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', pix, '-s',
+                            '%dx%d' % (info['w'], info['h']), '-r', str(fps), '-i', '-'] + venc +
+                           ['-pix_fmt', pix] + tags + [out], stdin=subprocess.PIPE)
+    want, n = set(int(k) for k in keep), 0
+    while True:
+        buf = dec.stdout.read(fsize)
+        if len(buf) < fsize:
+            break
+        if n in want:
+            enc.stdin.write(buf)
+        n += 1
+    enc.stdin.close()
+    if enc.wait() or dec.wait():
+        raise SystemExit('dedupe: ffmpeg failed')
+    print(out, '%.2f s at %d fps' % (len(keep) / fps, fps))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    p = sub.add_parser('build')
+    p.add_argument('edit')
+    p.add_argument('-o', '--out')
+    p.add_argument('--mode', choices=['sdr', 'pq'])
+    p.add_argument('--keep', action='store_true', help='keep the FFV1 segments')
+    p = sub.add_parser('check')
+    p.add_argument('video')
+    p = sub.add_parser('sheet')
+    p.add_argument('video')
+    p.add_argument('--every', type=float, default=2.0)
+    p.add_argument('-o', '--out')
+    p = sub.add_parser('thumb')
+    p.add_argument('still')
+    p.add_argument('--title', required=True)
+    p.add_argument('--sub')
+    p.add_argument('-o', '--out')
+    p = sub.add_parser('dedupe')
+    p.add_argument('clip')
+    p.add_argument('-o', '--out')
+    p.add_argument('--thr', type=float)
+    p.add_argument('--lossless', action='store_true')
+    p.add_argument('--all', action='store_true', help='keep the free-running frames before / after the render')
+    a = ap.parse_args()
+    if a.cmd == 'build':
+        build(a.edit, a.out, a.mode, a.keep)
+    elif a.cmd == 'check':
+        check(a.video)
+    elif a.cmd == 'sheet':
+        sheet(a.video, a.every, a.out)
+    elif a.cmd == 'thumb':
+        thumb(a.still, a.title, a.sub, a.out)
+    else:
+        dedupe(a.clip, a.out, a.thr, lossless=a.lossless, window=not a.all)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

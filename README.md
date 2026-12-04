@@ -57,6 +57,17 @@ Remote eyes for tuning with HDR output on, where `r_GetScreenShot` clips everyth
 
 `captures/` is git-ignored.
 
+### Video edit (`tools/cut.py`)
+An edit list (TOML) becomes a finished video with ffmpeg: clips, cuts / dissolves / fades through black, titles and lower thirds, a moving before/after wipe, audio beds and optional music, loudness normalised to −14 LUFS. Two timelines: `sdr` (BT.709, H.264) and `pq` (BT.2020 PQ, HEVC Main10 with HDR10 metadata; SDR sources are mapped to paper white, titles drawn at paper white). The field list is in the script's header. Needs ffmpeg with zscale and numpy (`dedupe`).
+
+| Command | What it does |
+|---|---|
+| `python -I tools/cut.py build edit.toml [--mode sdr\|pq] [-o out.mp4]` | Segments (lossless FFV1), joined with transitions, encoded |
+| `python -I tools/cut.py check video.mp4` | Black and frozen stretches, near-repeated frames, loudness |
+| `python -I tools/cut.py sheet video.mp4 [--every 2]` | One frame every N s, tiled (PQ is tone-mapped) |
+| `python -I tools/cut.py thumb still.png --title T [--sub S]` | 1280×720 thumbnail |
+| `python -I tools/cut.py dedupe obs_clip.mp4` | OBS recording of a game running slower than 60 fps on a fixed time step: keeps every game frame once at 60 fps, colour (PQ) kept |
+
 ## Build & install
 Python 3.10+ (standard library only). Close the game first, because it locks mod paks:
 ```powershell
