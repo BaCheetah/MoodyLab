@@ -192,7 +192,10 @@ class Edit:
         return 'yuv420p' if self.mode == 'sdr' else 'yuv420p10le'
 
     def norm(self, pq_src):
-        return ('fps=%d,scale=%d:%d:flags=lanczos,setsar=1,%s'
+        # setpts from the frame number first: the dedupe clips are 60 fps in mkv with a 1 ms time base (16 / 17 ms
+        # steps); fps= on those rounded timestamps repeated a frame and dropped the next now and then (2026-12-06:
+        # two freezes in k_graves_rain in the cut, none in the clip itself)
+        return ('setpts=N/FRAME_RATE/TB,fps=%d,scale=%d:%d:flags=lanczos,setsar=1,%s'
                 % (self.fps, self.w, self.h, self.to_timeline(pq_src)))
 
     def texts(self, item, dur):
@@ -385,9 +388,13 @@ def build(path, out=None, mode=None, keep=False, enc=None):
                                                   item.get('lower') or ' / '.join(item.get('ab', []))))
         segs.append((dst, dur, item.get('trans', 'cut'), float(item.get('trans_dur', 1.0))))
     # join: xfade chain (a cut is a one-frame xfade)
-    ins, fc, prev, total = [], [], '[0:v]', segs[0][1]
+    ins, fc, prev, total = [], [], '[s0]', segs[0][1]
     for k, (p, d, _t, _td) in enumerate(segs):
         ins += ['-i', p]
+        # exact timestamps from the frame number: the FFV1 segments are mkv with a 1 ms time base (16 / 17 ms
+        # steps), and the output's -r repeated a frame now and then (2026-12-06: pure freezes in the tour cut at
+        # 90.3, 111.2 and 111.6 s that no clip has)
+        fc.append('[%d:v]setpts=N/%d/TB[s%d]' % (k, edit.fps, k))
     for k in range(1, len(segs)):
         _, d, trans, td = segs[k]
         if trans == 'cut':
@@ -398,10 +405,10 @@ def build(path, out=None, mode=None, keep=False, enc=None):
         else:
             tr = {'dissolve': 'fade', 'fade_black': 'fadeblack'}.get(trans, trans)
         off = total - td
-        fc.append('%s[%d:v]xfade=transition=%s:duration=%.4f:offset=%.4f[x%d]' % (prev, k, tr, td, off, k))
+        fc.append('%s[s%d]xfade=transition=%s:duration=%.4f:offset=%.4f[x%d]' % (prev, k, tr, td, off, k))
         prev = '[x%d]' % k
         total += d - td
-    fc.append('%s%s[vout]' % (prev if len(segs) > 1 else '[0:v]', tag_frames(edit.mode == 'pq')))
+    fc.append('%s%s[vout]' % (prev, tag_frames(edit.mode == 'pq')))
     vlabel = '[vout]'
     a_ins, a_fc, has_audio = audio_graph(edit, total, len(segs))
     graph = ';'.join(fc + [a_fc])
@@ -547,11 +554,11 @@ def _keep_by_steps(d, n, start, gmin=2):
     return [(a_ + e_ - 1) // 2 for a_, e_ in zip(bounds, ends)]
 
 
-def _stale(a, keep, lags=range(4, 9)):
+def _stale(a, keep, lags=range(2, 21)):
     """Picked frames that show an older game frame again: the game now and then puts a frame of 4-8 steps ago on
     screen for one step (2026-12-05: ~2 % of the Kuttenberg tour frames, nearly always 6 back; a jump back and
     forth that no frame difference can tell from two steps). Such a frame matches the pick `lag` steps back to
-    the encoder noise, far closer than its neighbours."""
+    the encoder noise, far closer than its neighbours. 2026-12-06: lags 2-20 (the user still saw stutters)."""
     import numpy as np
     x = a[keep]
 
@@ -566,6 +573,112 @@ def _stale(a, keep, lags=range(4, 9)):
     return out
 
 
+def _seq(a, plan):
+    """320x180 luma (float, per mille scale) of the frames a plan writes; mixes are mixed here too."""
+    import numpy as np
+    out = []
+    for e in plan:
+        if len(e) == 1:
+            out.append(a[e[0]].astype(np.float32))
+        else:
+            out.append(a[e[0]].astype(np.float32) * (1 - e[2]) + a[e[1]].astype(np.float32) * e[2])
+    return out
+
+
+def _steps(seq):
+    import numpy as np
+    return np.array([float(np.abs(seq[j] - seq[j - 1]).mean()) / 65535 * 1000 for j in range(1, len(seq))])
+
+
+def _irregular(a, plan):
+    """Steps of the written frames outside 0.35-1.8x the median of +-7 steps (still stretches skipped): the
+    smoothness score of a plan, lower is better (the same measure as FINDINGS section 26 of the tour)."""
+    import numpy as np
+    d = _steps(_seq(a, plan))
+    if len(d) < 16:
+        return 0
+    med = _window_stat(d, 7, np.median)
+    r = d / np.maximum(med, 1e-6)
+    return int(((med > 0.15) & ((r < 0.35) | (r > 1.8))).sum())
+
+
+def _repair_freezes(a, plan):
+    """A freeze (a written frame equal to the one before, < 0.25x the local step) next to a double step is a game
+    frame picked twice and its neighbour lost: replace the frozen frame by a mix of the frames around it, so the
+    motion takes two half steps instead of a stop and a jump (2026-12-06: k_graves_rain, k_pond_drizzle)."""
+    import numpy as np
+    plan = list(plan)
+    d = _steps(_seq(a, plan))
+    if len(d) < 16:
+        return plan, 0
+    med = _window_stat(d, 7, np.median)
+    fixed = 0
+    for j in range(1, len(d) - 1):   # d[j] = step from frame j to frame j + 1
+        if med[j] <= 0.15 or d[j] >= 0.25 * med[j]:
+            continue
+        p = j + 1                   # frame p repeats frame j
+        if d[j + 1] > 1.4 * med[j] and p + 1 < len(plan) and len(plan[j]) == 1 and len(plan[p + 1]) == 1:
+            plan[p] = (plan[j][0], plan[p + 1][0], 0.5)
+            fixed += 1
+        elif d[j - 1] > 1.4 * med[j] and j >= 1 and len(plan[j - 1]) == 1 and len(plan[p]) == 1:
+            plan[j] = (plan[j - 1][0], plan[p][0], 0.5)
+            fixed += 1
+    return plan, fixed
+
+
+def _fill_freezes(a, plan):
+    """A freeze left after _repair_freezes: two picks of the same game frame with no double step next to it. In rain
+    the step size is mostly the drops changing, which are new every frame, so a lost frame does not show as a
+    double step (2026-12-06, night-6 cut: k_graves_rain and k_pond_drizzle each kept 2-3 such freezes while the TGA
+    copy of the same render was smooth). Look between the neighbouring picks for the OBS frame that differs most
+    from both sides of the repeat - the lost game frame - and pick it instead of the repeat; if there is none
+    (the game never showed it), mix the neighbours."""
+    import numpy as np
+    plan = list(plan)
+    d = _steps(_seq(a, plan))
+    if len(d) < 16:
+        return plan, 0
+    med = _window_stat(d, 7, np.median)
+    fixed = 0
+
+    def dist(i, j):
+        return float(np.abs(a[i].astype(np.float32) - a[j]).mean()) / 65535 * 1000
+    for j in range(1, len(d) - 1):   # frame j + 1 repeats frame j
+        p = j + 1
+        if med[j] <= 0.15 or d[j] >= 0.25 * med[j] or p + 1 >= len(plan):
+            continue
+        if any(len(plan[x]) != 1 for x in (j - 1, j, p, p + 1)):
+            continue
+        lo, hi = plan[j - 1][0], plan[p + 1][0]
+        rep = plan[j][0]
+        best, bi = 0.0, None
+        for i in range(lo + 1, hi):
+            if abs(i - rep) < 2 or abs(i - plan[p][0]) < 2:
+                continue
+            m = min(dist(i, rep), dist(i, plan[p][0]), dist(i, lo), dist(i, hi))
+            if m > best:
+                best, bi = m, i
+        if bi is not None and best > 0.5 * med[j]:
+            if bi < min(rep, plan[p][0]):
+                plan[j], plan[p] = (bi,), (rep,)
+            else:
+                plan[p] = (bi,)
+        else:
+            plan[p] = (plan[j][0], plan[p + 1][0], 0.5)
+        fixed += 1
+    return plan, fixed
+
+
+def _plan_with_repairs(a, keep):
+    stale = _stale(a, keep)
+    plan = [(k,) for k in keep]
+    for j in stale:
+        plan[j] = (keep[j - 1], keep[j + 1], 0.5)
+    plan, frozen = _repair_freezes(a, plan)
+    plan, filled = _fill_freezes(a, plan)
+    return plan, len(stale), frozen + filled
+
+
 def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True, enc='auto', frames=None, even=False,
            steps=True):
     """Keep one copy of every game frame in an OBS recording of a fixed-step render. The game (throttled by
@@ -578,15 +691,28 @@ def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True, enc='a
     if steps and n and thr is None and not even and window:
         start = int(np.argmax(d[:len(d) // 4])) + 1  # the camera cut to the shot's first key
         keep = _keep_by_steps(d, n, start)
-        stale = _stale(a, keep)
+        plan, nst, nfr = _plan_with_repairs(a, keep)
         gaps = np.diff(keep)
-        print('%s: %d OBS frames -> %d game frames (OBS frames %d-%d, run lengths %s); %d stale frames replaced '
-              'by a mix of their neighbours' % (path, len(a), n, keep[0], keep[-1],
+        print('%s: %d OBS frames -> %d game frames (OBS frames %d-%d, run lengths %s); %d stale frames and %d '
+              'freezes replaced by a mix of their neighbours' % (path, len(a), n, keep[0], keep[-1],
                                                  '%d-%d median %d' % (gaps.min(), gaps.max(), np.median(gaps)),
-                                                 len(stale)))
-        plan = [(k,) for k in keep]
-        for j in stale:
-            plan[j] = (keep[j - 1], keep[j + 1], 0.5)
+                                                 nst, nfr))
+        # 2026-12-06: the steps DP loses on captures with long stalls (the Trosky clips, the ride), where n frames
+        # placed evenly were smooth: build both, keep the plan with fewer irregular steps
+        cands = [('steps', plan, nst, nfr)]
+        for ev in ('clip', 'found'):
+            try:
+                k2 = _keep_by_diff(a, d, None, True, n, ev)
+                if len(k2) == n:
+                    p2, s2, f2 = _plan_with_repairs(a, k2)
+                    cands.append(('even ' + ev, p2, s2, f2))
+            except Exception as e:  # noqa: BLE001
+                print('even %s failed: %s' % (ev, e))
+        scored = [(_irregular(a, p), nm, p, s_, f_) for nm, p, s_, f_ in cands]
+        for sc, nm, p, s_, f_ in scored:
+            print('  candidate %-10s irregular steps %4d (stale %d, freezes %d)' % (nm, sc, s_, f_))
+        sc, nm, plan, _, _ = min(scored, key=lambda x: x[0])
+        print('  picked %s (%d irregular steps)' % (nm, sc))
         return _write_frames(path, out, plan, fps, lossless, enc)
     keep = _keep_by_diff(a, d, thr, window, n, even)
     return _write_frames(path, out, [(k,) for k in keep], fps, lossless, enc)
