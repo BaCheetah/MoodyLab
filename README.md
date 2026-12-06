@@ -64,6 +64,7 @@ An edit list (TOML) becomes a finished video with ffmpeg: clips, cuts / dissolve
 | Command | What it does |
 |---|---|
 | `python -I tools/cut.py build edit.toml [--mode sdr\|pq] [-o out.mp4]` | Segments (lossless FFV1), joined with transitions, encoded |
+| `python -I tools/cut.py mix edit.toml video.mp4 [-o out.mp4]` | Audio only: the edit's `[[audio]]` beds (looped when short, 4-channel sources folded to stereo, separate fade in / out, pan) mixed to one fixed-gain level (`audio_lufs`, dynamics kept) and muxed onto an existing cut; the video stream is copied |
 | `python -I tools/cut.py check video.mp4` | Black and frozen stretches, near-repeated frames, loudness |
 | `python -I tools/cut.py sheet video.mp4 [--every 2]` | One frame every N s, tiled (PQ is tone-mapped) |
 | `python -I tools/cut.py thumb still.png --title T [--sub S]` | 1280×720 thumbnail |

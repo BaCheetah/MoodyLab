@@ -10,6 +10,9 @@ H.264 (libx264, sdr) / HEVC (libx265, pq) at `crf`; auto (default) = gpu when av
 the dedupe output.
 
   cut.py build EDIT.toml [-o OUT] [--mode sdr|pq] [--enc E] [--keep]   segments (FFV1) -> joined -> encoded
+  cut.py mix EDIT.toml VIDEO [-o OUT]                         audio only: the [[audio]] beds mixed, normalised
+                                                              without changing the dynamics, muxed onto VIDEO
+                                                              (video stream copied)
   cut.py check VIDEO                                         black / frozen stretches, repeated frames, loudness
   cut.py sheet VIDEO [--every 2] [-o SHEET.jpg]              one frame every N s, tiled (PQ is tone-mapped)
   cut.py thumb STILL --title T [--sub S] [-o thumb.jpg]      1280x720 thumbnail with a title
@@ -27,7 +30,9 @@ Edit list (paths relative to the TOML file):
              card = true            black card, dur
              common: trans ("cut" | "dissolve" | "fade_black", into this item), trans_dur (s),
                      title, sub (centred title, fades), lower (lower third, first `lower_dur` s)
-  [[audio]]  src, at (timeline s), in (source s), dur, gain (dB), fade (s)
+  [[audio]]  src, at (timeline s), in (source s), dur, gain (dB), fade (s, both ends) or fade_in / fade_out,
+             curve (afade curve, "tri"), pan (-1 left .. 1 right); a source shorter than in + dur is looped;
+             4-channel sources are folded to stereo
 
 Standard library only; ffmpeg + ffprobe on PATH (zscale, xfade, maskedmerge, drawtext, loudnorm).
 """
@@ -35,6 +40,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -272,18 +278,45 @@ def build_segment(edit, i, item, dst):
     return dur
 
 
-def audio_graph(edit, total, first_input):
-    """Inputs + filter for the audio beds (and music): one stereo track of `total` s, loudness-normalised."""
+_src_dur = {}
+
+
+def src_info(path):
+    """(duration s, channels) of an audio source."""
+    if path not in _src_dur:
+        if not os.path.isfile(path):
+            raise SystemExit('audio: no such file: %s' % path)
+        out = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries',
+                              'stream=channels:format=duration', '-of', 'json', path],
+                             capture_output=True, text=True).stdout
+        d = json.loads(out)
+        _src_dur[path] = (float(d['format'].get('duration', 0)), int(d['streams'][0].get('channels', 2)))
+    return _src_dur[path]
+
+
+def audio_graph(edit, total, first_input, norm=True):
+    """Inputs + filter for the audio beds (and music): one stereo track of `total` s, loudness-normalised
+    (norm: single-pass loudnorm, which also evens out the dynamics; `mix` normalises with a fixed gain instead)."""
     ins, parts, n = [], [], first_input
     for a in edit.audio:
         src = edit.path(a['src'])
         dur = float(a.get('dur', 10))
         fade = float(a.get('fade', 1.5))
-        ins += ['-ss', '%.3f' % float(a.get('in', 0)), '-t', '%.3f' % dur, '-i', src]
-        at = int(float(a.get('at', 0)) * 1000)
-        parts.append('[%d:a]aformat=sample_rates=48000:channel_layouts=stereo,afade=t=in:d=%.2f,'
-                     'afade=t=out:st=%.3f:d=%.2f,volume=%gdB,adelay=%d|%d[a%d]'
-                     % (n, fade, max(0, dur - fade), fade, float(a.get('gain', 0)), at, at, n))
+        f_in, f_out = float(a.get('fade_in', fade)), float(a.get('fade_out', fade))
+        t_in = float(a.get('in', 0))
+        sdur, chans = src_info(src)
+        loop = ['-stream_loop', '-1'] if t_in + dur > sdur + 0.01 else []
+        ins += loop + ['-ss', '%.3f' % t_in, '-t', '%.3f' % dur, '-i', src]
+        at = int(round(float(a.get('at', 0)) * 1000))
+        curve = a.get('curve', 'tri')
+        pan = float(a.get('pan', 0))
+        # 4-channel field recordings (FL FR RL RR): front + rear per side
+        fold = 'pan=stereo|FL<0.6*c0+0.4*c2|FR<0.6*c1+0.4*c3,' if chans == 4 else ''
+        bal = (',pan=stereo|FL=%.3f*FL|FR=%.3f*FR' % (min(1, 1 - pan), min(1, 1 + pan))) if pan else ''
+        parts.append('[%d:a]%saformat=sample_rates=48000:channel_layouts=stereo%s,afade=t=in:d=%.2f:curve=%s,'
+                     'afade=t=out:st=%.3f:d=%.2f:curve=%s,volume=%gdB,adelay=%d|%d[a%d]'
+                     % (n, fold, bal, max(f_in, 0.01), curve, max(0, dur - f_out), max(f_out, 0.01), curve,
+                        float(a.get('gain', 0)), at, at, n))
         n += 1
     if edit.music:
         ins += ['-i', edit.music]
@@ -295,9 +328,48 @@ def audio_graph(edit, total, first_input):
     ins += ['-f', 'lavfi', '-t', '%.3f' % total, '-i', 'anullsrc=r=48000:cl=stereo']
     labels = ''.join('[a%d]' % k for k in range(first_input, n)) + '[%d:a]' % n
     count = n - first_input + 1
-    fc = ';'.join(parts + ['%samix=inputs=%d:duration=longest:normalize=0,atrim=0:%.3f,'
-                           'loudnorm=I=%g:TP=-1:LRA=11[aout]' % (labels, count, total, edit.lufs)])
+    tail = ',loudnorm=I=%g:TP=-1:LRA=11' % edit.lufs if norm else ''
+    fc = ';'.join(parts + ['%samix=inputs=%d:duration=longest:normalize=0,atrim=0:%.3f%s[aout]'
+                           % (labels, count, total, tail)])
     return ins, fc, count > 1
+
+
+def loudness(path):
+    """(integrated LUFS, true peak dBTP) of an audio file (ebur128)."""
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', path, '-af', 'ebur128=peak=true', '-f', 'null', '-'],
+                       capture_output=True, text=True)
+    summary = r.stderr[r.stderr.rfind('Summary:'):]
+    i = float(re.search(r'I:\s+(-?[\d.]+|-inf) LUFS', summary).group(1))
+    tp = re.search(r'Peak:\s+(-?[\d.]+|-inf) dBFS', summary)
+    return i, float(tp.group(1)) if tp else 0.0
+
+
+def mix(path, video, out=None):
+    """Mix the [[audio]] beds of an edit list and put them under an existing cut (video stream copied).
+    Loudness: one fixed gain to `audio_lufs` + a -2 dBFS limiter (AAC overshoots ~1 dB), so quiet shots stay quiet next to the downpour."""
+    edit = Edit(path, None)
+    total = probe(video)['dur']
+    work = os.path.join(edit.base, '_mix_' + os.path.splitext(os.path.basename(path))[0])
+    os.makedirs(work, exist_ok=True)
+    raw = os.path.join(work, 'mix_raw.wav')
+    ins, fc, has_audio = audio_graph(edit, total, 0, norm=False)
+    if not has_audio:
+        raise SystemExit('mix: the edit list has no [[audio]] beds')
+    run(['ffmpeg', '-v', 'error', '-y'] + ins + ['-filter_complex', fc, '-map', '[aout]', '-c:a', 'pcm_f32le', raw])
+    i, tp = loudness(raw)
+    gain = edit.lufs - i
+    print('mix: %d beds, raw %.1f LUFS / %.1f dBTP -> gain %+.1f dB to %g LUFS'
+          % (len(edit.audio), i, tp, gain, edit.lufs))
+    out = out or os.path.splitext(video)[0] + '_sound.mp4'
+    pq = probe(video)['pq']
+    vin = (['-mastering_display', MASTER_DISPLAY, '-content_light', MAX_CLL] if pq else []) + ['-i', video]
+    run(['ffmpeg', '-v', 'error', '-y'] + vin + ['-i', raw, '-map', '0:v', '-map', '1:a', '-c:v', 'copy',
+         '-af', 'volume=%.2fdB,alimiter=limit=0.79:level=false:attack=2:release=80' % gain,
+         '-c:a', 'aac', '-b:a', '320k', '-movflags', '+faststart', out])
+    fi, ftp = loudness(out)
+    print('%s  %.1f s  audio %.1f LUFS, %.1f dBTP' % (out, total, fi, ftp))
+    shutil.rmtree(work)
+    return out
 
 
 def build(path, out=None, mode=None, keep=False, enc=None):
@@ -319,7 +391,10 @@ def build(path, out=None, mode=None, keep=False, enc=None):
     for k in range(1, len(segs)):
         _, d, trans, td = segs[k]
         if trans == 'cut':
-            td, tr = 1.0 / edit.fps, 'fade'
+            # two frames, not one: with one the offset lands on the last frame of the stream so far and float
+            # rounding can put it behind it; xfade then never starts and the video ends there while the audio
+            # runs on (2026-12-05: the tour stopped at 98.98 s of 183.8 s, at the 13th segment)
+            td, tr = 2.0 / edit.fps, 'fade'
         else:
             tr = {'dissolve': 'fade', 'fade_black': 'fadeblack'}.get(trans, trans)
         off = total - td
@@ -338,6 +413,10 @@ def build(path, out=None, mode=None, keep=False, enc=None):
         ['-r', str(edit.fps), '-c:a', 'aac', '-b:a', '320k', '-movflags', '+faststart', out])
     if pq and gpu:
         add_hdr10(out)
+    vdur = float(subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=duration',
+                                 '-of', 'csv=p=0', out], capture_output=True, text=True).stdout.strip() or 0)
+    if vdur < total - 0.1:
+        raise SystemExit('build: the video stream is %.2f s of %.2f s (a transition broke the chain)' % (vdur, total))
     if not keep:
         shutil.rmtree(work)
     print('%s  %.1f s  %s  %s%s' % (out, total, edit.mode, 'AV1 (GPU)' if gpu else 'x264/x265 (CPU)',
@@ -399,6 +478,11 @@ def thumb(still, title, sub=None, out=None, font=FONT_DEFAULT):
 
 # ---------------------------------------------------------------- dedupe (HDR capture path)
 
+# decode the OBS copies on the GPU (NVDEC; ffmpeg falls back to software when there is none): software AV1
+# decoding of the 1440p copies held the CPU at 100 % with the GPU at 6 % (2026-12-05, six dedupes at once)
+HWDEC = ['-hwaccel', 'cuda']
+
+
 def render_frames(path):
     """Frame count of the fixed-step render an OBS copy belongs to: showcase.py writes NN_<shot>_<pass>.json
     (key `frames`) next to NN_<shot>_<pass>_obs.mp4."""
@@ -411,17 +495,109 @@ def render_frames(path):
         return None
 
 
-def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True, enc='auto', frames=None):
-    """Keep one copy of every game frame in an OBS recording of a fixed-step render. The game (throttled by
-    capture_frames) renders slower than OBS records, so each game frame shows up 1-3 times; repeats differ only
-    by encoder noise. Frame differences on a 320x180 luma are bimodal; the split is found in log space."""
+def _luma(path, w=320, h=180):
+    """320x180 luma of every frame and the mean absolute difference of each frame to the next (per mille)."""
     import numpy as np
-    w, h = 320, 180
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-an', '-vf',
+    raw = subprocess.run(['ffmpeg', '-v', 'error'] + HWDEC + ['-i', path, '-an', '-vf',
                           'scale=%d:%d:flags=area,format=gray16le' % (w, h), '-f', 'rawvideo', '-'],
                          capture_output=True, check=True).stdout
-    a = np.frombuffer(raw, np.uint16).reshape(-1, h, w).astype(np.float32) / 65535
-    d = np.abs(np.diff(a, axis=0)).mean(axis=(1, 2)) * 1000
+    a = np.frombuffer(raw, np.uint16).reshape(-1, h, w)
+    # in blocks: a float copy of a whole 2-minute copy is 1.6 GB, several dedupes at once ran out of memory
+    d = np.concatenate([np.abs(np.diff(a[i:i + 257].astype(np.float32) / 65535, axis=0)).mean(axis=(1, 2)) * 1000
+                        for i in range(0, len(a) - 1, 256)])
+    return a, d
+
+
+def _window_stat(x, k, fn):
+    from numpy.lib.stride_tricks import sliding_window_view
+    import numpy as np
+    return fn(sliding_window_view(np.pad(x, k, mode='edge'), 2 * k + 1), axis=1)
+
+
+def _keep_by_steps(d, n, start, gmin=2):
+    """Exactly n game frames from start on: the n - 1 frame changes with the best summed score, at least gmin OBS
+    frames apart (dynamic programming). Score of a change = log of its difference over the local level: the
+    larger of the encoder noise (median of +-12 frames) and 0.35x the local step size (90th percentile of +-24):
+    a noise bump between two big steps scores nothing, a faint step among faint steps scores well. Returns the
+    OBS frame in the middle of each game frame's run."""
+    import numpy as np
+    N = len(d) + 1
+    level = np.maximum(_window_stat(d, 12, np.median), 0.35 * _window_stat(d, 24, lambda v, axis: np.percentile(v, 90, axis=axis)))
+    s = np.full(N, -1e9, np.float32)
+    s[1:] = np.log(np.maximum(d / np.maximum(level, 1e-4), 1e-3))  # a change into frame b
+    s[:start + 1] = -1e9
+    prev = np.full(N, -1e9, np.float32)
+    prev[start] = 0
+    back = np.zeros((n, N), np.int32)
+    idx = np.arange(N)
+    for k in range(1, n):
+        pm = np.maximum.accumulate(prev)
+        am = np.maximum.accumulate(np.where(prev >= pm, idx, 0))  # where the running best sits
+        cur = np.full(N, -1e9, np.float32)
+        cur[gmin:] = pm[:-gmin] + s[gmin:]
+        back[k, gmin:] = am[:-gmin]
+        prev = cur
+    b = int(np.argmax(prev))
+    bounds = [b]
+    for k in range(n - 1, 0, -1):
+        b = int(back[k, b])
+        bounds.append(b)
+    bounds = bounds[::-1]
+    ends = bounds[1:] + [min(N, bounds[-1] + int(np.median(np.diff(bounds))) if n > 1 else N)]
+    return [(a_ + e_ - 1) // 2 for a_, e_ in zip(bounds, ends)]
+
+
+def _stale(a, keep, lags=range(4, 9)):
+    """Picked frames that show an older game frame again: the game now and then puts a frame of 4-8 steps ago on
+    screen for one step (2026-12-05: ~2 % of the Kuttenberg tour frames, nearly always 6 back; a jump back and
+    forth that no frame difference can tell from two steps). Such a frame matches the pick `lag` steps back to
+    the encoder noise, far closer than its neighbours."""
+    import numpy as np
+    x = a[keep]
+
+    def dist(i, j):
+        return float(np.abs(x[i].astype(np.float32) - x[j]).mean())
+    out = []
+    for j in range(1, len(x) - 1):
+        near = min(dist(j, j - 1), dist(j, j + 1))
+        back = min((dist(j, j - L) for L in lags if j - L >= 0), default=near)
+        if back < 0.35 * near:
+            out.append(j)
+    return out
+
+
+def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True, enc='auto', frames=None, even=False,
+           steps=True):
+    """Keep one copy of every game frame in an OBS recording of a fixed-step render. The game (throttled by
+    capture_frames) renders slower than OBS records, so each game frame shows up several times.
+    Default (the render's frame count known): exactly n frame changes by dynamic programming, stale frames
+    replaced by a mix of their neighbours. --thr / --even / --threshold-only: the older threshold ways."""
+    import numpy as np
+    n = frames or render_frames(path)
+    a, d = _luma(path)
+    if steps and n and thr is None and not even and window:
+        start = int(np.argmax(d[:len(d) // 4])) + 1  # the camera cut to the shot's first key
+        keep = _keep_by_steps(d, n, start)
+        stale = _stale(a, keep)
+        gaps = np.diff(keep)
+        print('%s: %d OBS frames -> %d game frames (OBS frames %d-%d, run lengths %s); %d stale frames replaced '
+              'by a mix of their neighbours' % (path, len(a), n, keep[0], keep[-1],
+                                                 '%d-%d median %d' % (gaps.min(), gaps.max(), np.median(gaps)),
+                                                 len(stale)))
+        plan = [(k,) for k in keep]
+        for j in stale:
+            plan[j] = (keep[j - 1], keep[j + 1], 0.5)
+        return _write_frames(path, out, plan, fps, lossless, enc)
+    keep = _keep_by_diff(a, d, thr, window, n, even)
+    return _write_frames(path, out, [(k,) for k in keep], fps, lossless, enc)
+
+
+def _keep_by_diff(a, d, thr, window, n, even):
+    """The older way: frame differences on a 320x180 luma are bimodal, the split is found in log space; noise
+    steps, a wrong cadence estimate and stale frames (a jump back and forth looks like two steps) make the result
+    jerky (2026-12-05: every Kuttenberg clip of the tour). Kept for --thr / --even and renders without a frame
+    count."""
+    import numpy as np
     if thr is None:  # Otsu on log10 of the differences
         # bit-identical repeats (d ~ 0, the encoder copied the frame) would form a third cluster and pull the
         # split below the noisy repeats: they are repeats anyway, leave them out of the search
@@ -448,8 +624,16 @@ def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True, enc='a
     # the render's frame count (showcase.py result json, or --frames): an upper bound and the check. More
     # candidates than game frames = noise above the threshold: keep the n largest steps. Fewer = frames OBS never
     # saw (two game frames inside one OBS interval: the game ran too fast / unevenly), they cannot be recovered.
-    n = frames or render_frames(path)
     keep, filled = [int(k) for k in keep], 0
+    span = None
+    if n and even:
+        # --even: placed evenly below, over the stretch between the first and the last frame found by difference
+        # (where the render starts and ends is found reliably; inside, noise steps or a wrong cadence estimate
+        # make jumps and freezes: 2026-12-05, 13 of 23 tour clips smoother this way)
+        # even='clip': from the end of the free-running start to the clip end instead (better when the found
+        # first / last frames are noise: both ways were best for some of the 23 night-5 clips)
+        span = (keep[0], keep[-1]) if len(keep) > 10 and even != 'clip' else None
+        keep = []
     if n and len(keep) > n:
         first, rest = keep[0], np.array(keep[1:])
         top = rest[np.argsort(d[rest - 1])[::-1][:n - 1]]
@@ -468,15 +652,35 @@ def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True, enc='a
                     filled += 1
             out_.append(b_)
         keep = out_
+    elif n and len(keep) <= 10:  # also --even
+        # no motion signal at all (a static camera in a dark scene: the game frames differ less than the encoder
+        # noise, 2026-12-05 t_castle_moon: 5 of 720 found). The game runs at a steady pace while capturing: take n
+        # frames evenly from the end of the free-running start (its jumps: eye adaptation, the camera cut) to the
+        # end of the clip. Exact enough for a still view; a moving shot never gets here.
+        if span:
+            start, end = span
+        else:
+            med = float(np.median(d))
+            head = np.nonzero(d[:len(d) // 5] > 10 * med)[0] if med > 0 else []
+            start, end = (int(head[-1]) + 1 if len(head) else 0), len(a) - 1
+        keep = [int(round(x)) for x in np.linspace(start, end, n)]
+        filled = n
+        print('%d frames placed evenly over OBS frames %d-%d' % (n, start, end))
     gaps = np.diff(keep)
-    print('%s: %d OBS frames -> %d game frames (threshold %.3f); gaps %s'
-          % (path, len(a), len(keep), thr, {int(k): int(v) for k, v in zip(*np.unique(gaps, return_counts=True))}))
+    print('%d OBS frames -> %d game frames (threshold %.3f); gaps %s'
+          % (len(a), len(keep), thr, {int(k): int(v) for k, v in zip(*np.unique(gaps, return_counts=True))}))
     if n:
         miss = n - len(keep)
         print('render: %d frames; %d found by difference, %d placed by cadence; %s'
               % (n, len(keep) - filled, filled, 'complete' if miss <= 0 else
                  '%d missing (%.1f %%): the motion jumps there (game too fast for OBS: render slower, jpg capture)'
                  % (miss, 100.0 * miss / n)))
+    return keep
+
+
+def _write_frames(path, out, plan, fps, lossless, enc):
+    """Write the planned frames of an OBS copy: (i,) = OBS frame i, (i, j, t) = frames i and j mixed."""
+    import numpy as np
     out = out or os.path.splitext(path)[0] + '_dedup.mkv'
     info = probe(path)
     pix = 'yuv420p10le' if info['pq'] else 'yuv420p'
@@ -484,23 +688,41 @@ def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True, enc='a
     # an intermediate for the edit: high quality (cq 14 / crf 12), the edit encodes again
     venc = (['-c:v', 'ffv1', '-level', '3', '-slices', '16', '-g', '1', '-pix_fmt', pix] if lossless else
             video_enc(info['pq'], use_gpu(enc), cq=14, crf=12))
-    dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', path, '-an', '-f', 'rawvideo', '-pix_fmt', pix, '-'],
-                           stdout=subprocess.PIPE)
+    # stderr off: the decoder is stopped once the plan is written (broken pipe); a short copy is caught below
+    dec = subprocess.Popen(['ffmpeg', '-v', 'error'] + HWDEC + ['-i', path, '-an', '-f', 'rawvideo', '-pix_fmt', pix, '-'],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', pix, '-s',
                             '%dx%d' % (info['w'], info['h']), '-r', str(fps), '-i', '-', '-vf', tag_frames(info['pq'])] + venc +
                            [out], stdin=subprocess.PIPE)
-    want, n = set(int(k) for k in keep), 0
-    while True:
+    # an entry is written once the last OBS frame it needs is read; frames a later blend needs are held
+    dt = np.uint8 if pix == 'yuv420p' else np.uint16
+    last_use = {e[0]: p for p, e in enumerate(plan) if len(e) == 3}
+    held, pos, i = {}, 0, 0
+    while pos < len(plan):
         buf = dec.stdout.read(fsize)
         if len(buf) < fsize:
             break
-        if n in want:
-            enc.stdin.write(buf)
-        n += 1
+        if i in last_use:
+            held[i] = buf
+        while pos < len(plan) and max(plan[pos][:2]) == i:
+            e = plan[pos]
+            if len(e) == 1:
+                enc.stdin.write(buf)
+            else:  # a frame no OBS frame shows: its neighbours mixed (PQ code values, small steps)
+                a = np.frombuffer(held[e[0]], dt).astype(np.float32)
+                b = np.frombuffer(buf, dt).astype(np.float32)
+                enc.stdin.write(np.rint(a * (1 - e[2]) + b * e[2]).astype(dt).tobytes())
+            pos += 1
+        for k in [k for k in held if last_use[k] < pos]:
+            del held[k]
+        i += 1
+    dec.stdout.close()
     enc.stdin.close()
-    if enc.wait() or dec.wait():
+    if enc.wait() or (dec.wait() and pos < len(plan)):
         raise SystemExit('dedupe: ffmpeg failed')
-    print(out, '%.2f s at %d fps' % (len(keep) / fps, fps))
+    if pos < len(plan):
+        raise SystemExit('dedupe: the copy ended before frame %d of %d' % (pos, len(plan)))
+    print(out, '%.2f s at %d fps' % (len(plan) / fps, fps))
     return out
 
 
@@ -513,6 +735,10 @@ def main():
     p.add_argument('--mode', choices=['sdr', 'pq'])
     p.add_argument('--keep', action='store_true', help='keep the FFV1 segments')
     p.add_argument('--enc', choices=['auto', 'gpu', 'cpu'], help='encoder (default: the edit list, else auto)')
+    p = sub.add_parser('mix')
+    p.add_argument('edit')
+    p.add_argument('video')
+    p.add_argument('-o', '--out')
     p = sub.add_parser('check')
     p.add_argument('video')
     p = sub.add_parser('sheet')
@@ -532,9 +758,17 @@ def main():
     p.add_argument('--all', action='store_true', help='keep the free-running frames before / after the render')
     p.add_argument('--enc', choices=['auto', 'gpu', 'cpu'], default='auto')
     p.add_argument('--frames', type=int, help='frames of the render (default: from NN_<shot>_<pass>.json)')
+    p.add_argument('--threshold-only', action='store_true',
+                   help='the older way: frame changes by a threshold, no dynamic programming, no stale repair')
+    p.add_argument('--even', nargs='?', const='found', choices=['found', 'clip'],
+                   help='place the frames evenly over the render window (found: first to last frame found by '
+                        'difference, the default; clip: free-running start to clip end); for clips whose '
+                        'frame differences are noise; a game stall would be smeared over the clip')
     a = ap.parse_args()
     if a.cmd == 'build':
         build(a.edit, a.out, a.mode, a.keep, a.enc)
+    elif a.cmd == 'mix':
+        mix(a.edit, a.video, a.out)
     elif a.cmd == 'check':
         check(a.video)
     elif a.cmd == 'sheet':
@@ -542,7 +776,8 @@ def main():
     elif a.cmd == 'thumb':
         thumb(a.still, a.title, a.sub, a.out)
     else:
-        dedupe(a.clip, a.out, a.thr, lossless=a.lossless, window=not a.all, enc=a.enc, frames=a.frames)
+        dedupe(a.clip, a.out, a.thr, lossless=a.lossless, window=not a.all, enc=a.enc, frames=a.frames,
+               even=a.even, steps=not a.threshold_only)
 
 
 if __name__ == '__main__':
