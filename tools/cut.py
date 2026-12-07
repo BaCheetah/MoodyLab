@@ -23,7 +23,7 @@ the dedupe output.
 
 Edit list (paths relative to the TOML file):
   [output]   width, height, fps, mode ("sdr" | "pq"), font, paper_white (nits, 203), sdr_white (nits, 203),
-             enc ("auto" | "gpu" | "cpu"), cq (gpu, 19), crf (cpu), audio_lufs (-14), music (file, optional), music_gain (dB), music_fade (s)
+             enc ("auto" | "gpu" | "cpu"), cq (gpu, 19), crf (cpu), audio_lufs (-14), audio_limit (limiter dBFS, -2), music (file, optional), music_gain (dB), music_fade (s)
   [[item]]   one of
              clip = "file"          in, out (s, source time), or dur
              ab = ["a", "b"]        same move twice (before / after): a moving vertical wipe, labels ab_labels
@@ -157,6 +157,8 @@ class Edit:
         self.cq = int(o.get('cq', 19))
         self.enc = o.get('enc', 'auto')
         self.lufs = float(o.get('audio_lufs', -14))
+        # limiter level (linear); unset = 0.79 as before (about -2 dBFS), so older edits mix byte-identical
+        self.limit = 10 ** (float(o['audio_limit']) / 20) if 'audio_limit' in o else 0.79
         self.music = self.path(o['music']) if o.get('music') else None
         self.music_gain, self.music_fade = float(o.get('music_gain', -3)), float(o.get('music_fade', 3))
         self.items = data.get('item', [])
@@ -349,7 +351,8 @@ def loudness(path):
 
 def mix(path, video, out=None):
     """Mix the [[audio]] beds of an edit list and put them under an existing cut (video stream copied).
-    Loudness: one fixed gain to `audio_lufs` + a -2 dBFS limiter (AAC overshoots ~1 dB), so quiet shots stay quiet next to the downpour."""
+    Loudness: one fixed gain to `audio_lufs` + a limiter at `audio_limit` dBFS (default -2; AAC overshoots ~1-1.7 dB),
+    so quiet shots stay quiet next to the downpour."""
     edit = Edit(path, None)
     total = probe(video)['dur']
     work = os.path.join(edit.base, '_mix_' + os.path.splitext(os.path.basename(path))[0])
@@ -367,7 +370,7 @@ def mix(path, video, out=None):
     pq = probe(video)['pq']
     vin = (['-mastering_display', MASTER_DISPLAY, '-content_light', MAX_CLL] if pq else []) + ['-i', video]
     run(['ffmpeg', '-v', 'error', '-y'] + vin + ['-i', raw, '-map', '0:v', '-map', '1:a', '-c:v', 'copy',
-         '-af', 'volume=%.2fdB,alimiter=limit=0.79:level=false:attack=2:release=80' % gain,
+         '-af', 'volume=%.2fdB,alimiter=limit=%.4f:level=false:attack=2:release=80' % (gain, edit.limit),
          '-c:a', 'aac', '-b:a', '320k', '-movflags', '+faststart', out])
     fi, ftp = loudness(out)
     print('%s  %.1f s  audio %.1f LUFS, %.1f dBTP' % (out, total, fi, ftp))
@@ -602,6 +605,26 @@ def _irregular(a, plan):
     return int(((med > 0.15) & ((r < 0.35) | (r > 1.8))).sum())
 
 
+def _otsu(d):
+    """Split of the OBS frame differences into repeats and game frame changes: Otsu on log10."""
+    import numpy as np
+    # bit-identical repeats (d ~ 0, the encoder copied the frame) would form a third cluster and pull the
+    # split below the noisy repeats: they are repeats anyway, leave them out of the search
+    x = np.log10(d[d > 1e-3] + 1e-4)
+    hist, edges = np.histogram(x, bins=64)
+    mids = (edges[:-1] + edges[1:]) / 2
+    best, thr_l = -1, mids[0]
+    for k in range(1, 64):
+        w0, w1 = hist[:k].sum(), hist[k:].sum()
+        if not w0 or not w1:
+            continue
+        m0, m1 = (hist[:k] * mids[:k]).sum() / w0, (hist[k:] * mids[k:]).sum() / w1
+        v = w0 * w1 * (m0 - m1) ** 2
+        if v > best:
+            best, thr_l = v, mids[k]
+    return 10 ** thr_l
+
+
 def _repair_freezes(a, plan):
     """A freeze (a written frame equal to the one before, < 0.25x the local step) next to a double step is a game
     frame picked twice and its neighbour lost: replace the frozen frame by a mix of the frames around it, so the
@@ -712,10 +735,23 @@ def dedupe(path, out=None, thr=None, fps=60, lossless=False, window=True, enc='a
         for sc, nm, p, s_, f_ in scored:
             print('  candidate %-10s irregular steps %4d (stale %d, freezes %d)' % (nm, sc, s_, f_))
         sc, nm, plan, _, _ = min(scored, key=lambda x: x[0])
+        # 2026-12-07 (user review of the night-7 cut): near a tie the steps plan wins. The evenly placed plans can
+        # drift against the game's real cadence in a way the 320x180 luma does not see: in the drizzle clips (static
+        # camera, rain the only motion) "even found" scored 0 against 1 / 5 against 6 irregular steps, but its picks
+        # landed on repeats and skips in waves and the rain seemed to fade in and out (MoodyBot qc.py pulse on the
+        # deduped clip: 1.50 / 1.50; the steps plan 1.28 / 1.21; the fixed-step frames themselves 1.20 / 1.19).
+        # The steps plan follows the frame changes it found, so its picks cannot drift.
+        st = scored[0]
+        if nm != 'steps' and st[0] <= sc + STEPS_TIE:
+            print('  steps within %d of %s: taking steps (no cadence drift)' % (STEPS_TIE, nm))
+            sc, nm, plan = st[0], 'steps', st[2]
         print('  picked %s (%d irregular steps)' % (nm, sc))
         return _write_frames(path, out, plan, fps, lossless, enc)
     keep = _keep_by_diff(a, d, thr, window, n, even)
     return _write_frames(path, out, [(k,) for k in keep], fps, lossless, enc)
+
+
+STEPS_TIE = 6   # irregular steps the steps plan may lose by and still win (see dedupe)
 
 
 def _keep_by_diff(a, d, thr, window, n, even):
@@ -725,21 +761,7 @@ def _keep_by_diff(a, d, thr, window, n, even):
     count."""
     import numpy as np
     if thr is None:  # Otsu on log10 of the differences
-        # bit-identical repeats (d ~ 0, the encoder copied the frame) would form a third cluster and pull the
-        # split below the noisy repeats: they are repeats anyway, leave them out of the search
-        x = np.log10(d[d > 1e-3] + 1e-4)
-        hist, edges = np.histogram(x, bins=64)
-        mids = (edges[:-1] + edges[1:]) / 2
-        best, thr_l = -1, mids[0]
-        for k in range(1, 64):
-            w0, w1 = hist[:k].sum(), hist[k:].sum()
-            if not w0 or not w1:
-                continue
-            m0, m1 = (hist[:k] * mids[:k]).sum() / w0, (hist[k:] * mids[k:]).sum() / w1
-            v = w0 * w1 * (m0 - m1) ** 2
-            if v > best:
-                best, thr_l = v, mids[k]
-        thr = 10 ** thr_l
+        thr = _otsu(d)
     keep = [0] + [i + 1 for i in np.nonzero(d > thr)[0]]
     if window:  # only the fixed-step stretch: there each game frame spans >= 2 OBS frames (median of 9 gaps)
         g = np.diff(keep)
