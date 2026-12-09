@@ -112,6 +112,12 @@ Each recipe gives its setup, the commands, what to watch, and the result so far.
 - The probe logs a `BEAT` line every 60 s by itself. When you see something, type `mp_note <what you see>` and close the console (screenshot after 5 s).
 - After a crash: the game copies the old `kcd.log` into `LogBackups\` on the next start (`kcd Build(0) <date> (<start time>).log`). Report the rough real time and what happened; the last `BEAT` lines give the state.
 
+### Crash hunting (memory + Lua panic)
+- Setup: Steam launch option `-lua_storedebug 1` (Lua debug info, so a `PANIC: unprotected error during Lua-API call` names the script and line; costs some Lua memory and load time, remove it when done). Before starting the game: `python -I tools/memwatch.py` in a terminal, leave it running.
+- After a crash: the CSV in `notes/memwatch/` shows whether commit grew steadily (leak) or jumped at a `load`; `kcd.log`'s footer (or `LogBackups\`) has the panic text. The BugSplat dump sits as an NTFS stream on `%TEMP%\Kingdom Come` (the colon in its name), readable as `"...\Temp\Kingdom Come: Deliverance II<id>.dmp"`.
+- Crash catcher: once the game runs, `python -I tools/crashcatch.py --sample 300` (does it find the `lua_State`?) and `--scan` (Lua errors that already happened silently); for the session `python -I tools/crashcatch.py` in a second terminal next to memwatch. After a crash the report is in `notes/crashcatch/`. Lua off the main thread: `python -I tools/crashcatch.py --guard` with a save loaded, then open the menus / inventory / trade, talk to NPCs; every `GUARD:` line names a thread other than `Main` that touched Lua (details in `notes/crashcatch/<time>_guard.txt`). Stop with Ctrl+C or `notes/crashcatch/STOP`, never by killing it. Old `kcd.log`s are in `<game>\logbackups\`.
+- Result so far: six crashes on 2026-12-08, Lua panics with and without kcd2db and Frame Generation (MoodyWeather FINDINGS §28).
+
 ### Weather switching
 | Question | Commands | Result |
 |---|---|---|

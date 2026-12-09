@@ -58,6 +58,25 @@ Remote eyes for tuning with HDR output on, where `r_GetScreenShot` clips everyth
 
 `captures/` is git-ignored.
 
+### Memory log (`tools/memwatch.py`)
+Logs the game's memory over a whole session into a CSV, for crash hunting: process commit (private bytes, the "PageFile usage" in `kcd.log`'s crash footer), working set, handles, the system's RAM and commit, plus events read from `kcd.log` between samples (`load`, `save`, `panic`, `error`, `quit`). Waits for `KingdomCome.exe`, stops when it exits and prints the growth in MB/h. Read-only: it only queries the process and reads `kcd.log`. Windows, standard library only.
+
+| Command | What it does |
+|---|---|
+| `python -I tools/memwatch.py` | One sample every 30 s into `notes/memwatch/<start time>.csv` (git-ignored) |
+| `python -I tools/memwatch.py -i 10 -o run.csv --keep` | Every 10 s into one file, across game restarts |
+
+### Crash catcher (`tools/crashcatch.py`)
+The release game logs no Lua runtime error, and its crash dump keeps only a few KB of stack. This tool looks into the running process instead. It attaches as a debugger and waits; on a fatal exception (the engine's fatal error `0xC8` behind `PANIC: unprotected error during Lua-API call`, a breakpoint, a broken unwind, any second-chance exception) it freezes the game for a moment and writes a report plus a minidump to `notes/crashcatch/` (git-ignored). The report holds the exception, the return addresses on the crashing thread (module+offset) and every Lua 5.1 `lua_State` found on that stack: the Lua heap size, the error object and the call chain as `script:line` (read from the stale CallInfo array when the panic has already reset it). It also lists Lua error messages still lying in the game's memory (`x.lua:12: attempt to ...`). If the error object is a table (the log then shows `Lua error string: '(null)'`), the report lists its fields. Then it lets the crash go on. It never writes to the game's memory; if the tool dies the game keeps running, and Ctrl+C (or a file `notes/crashcatch/STOP`) detaches. BugSplat writes no dump of its own while a debugger is attached. Windows, 64-bit Python, standard library only.
+
+| Command | What it does |
+|---|---|
+| `python -I tools/crashcatch.py` | Attach (waits for the game) and catch the next crash |
+| `python -I tools/crashcatch.py --scan` | Read the live game's memory once for Lua error messages: silent script errors linger there |
+| `python -I tools/crashcatch.py --sample 300` | Suspend the main thread 300 times for a moment and show the Lua stacks found (checks the Lua layout on a running game) |
+| `--no-scan`, `--full` | On a crash: skip the memory scan / write a full-memory dump (as big as the game's memory) |
+| `python -I tools/crashcatch.py --guard` | Watch mode plus a check for Lua off the main thread: CryEngine's Lua belongs to the thread named `Main`, and every Lua API call writes the state's `top`. A hardware write breakpoint on it in every other thread (debug registers are per thread, so `Main` runs at full speed) reports each thread that touches Lua, with its call site and Lua chain, to `notes/crashcatch/<time>_guard.txt`. A thread is disarmed after `--guard-limit` hits (default 50). Load a save first. Changes the other threads' debug registers and clears them again when it detaches; stop it with Ctrl+C or the `STOP` file, not by killing it (an armed thread without a debugger dies on its next hit) |
+
 ### Video edit (`tools/cut.py`)
 An edit list (TOML) becomes a finished video with ffmpeg: clips, cuts / dissolves / fades through black, titles and lower thirds, a moving before/after wipe, audio beds and optional music, loudness normalised to −14 LUFS. Two timelines: `sdr` (BT.709) and `pq` (BT.2020 PQ, 10 bit with HDR10 metadata; SDR sources are mapped to paper white, titles drawn at paper white). Encoder: AV1 on an NVIDIA GPU (`av1_nvenc`) when available, else H.264 / HEVC on the CPU (`--enc gpu|cpu|auto`). The field list is in the script's header. Needs ffmpeg with zscale and numpy (`dedupe`).
 
@@ -87,6 +106,8 @@ python -I tools/build_mod.py all --game "C:\Program Files (x86)\Steam\steamapps\
 | `tools/build_mod.py` | Pack and install a tool |
 | `tools/_moodykit/` | Shared build pipeline, a generated copy of the MoodySuite toolkit (edit it there, not here) |
 | `tools/obs_ws.py`, `tools/hdr_view.py` | OBS remote capture and HDR review images |
+| `tools/memwatch.py` | Memory log of a game session (CSV) for crash hunting |
+| `tools/crashcatch.py` | Crash catcher: debugger attachment, Lua call chain and Lua error texts read from the game's memory |
 | `tools/cut.py` | Edit list (TOML) to a finished SDR / HDR10 video, checks, contact sheets, thumbnails |
 | `docs/CHEATSHEET.md` | Every command of the suite and the test recipes |
 
