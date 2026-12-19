@@ -21,7 +21,7 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 
 ## 2. Code style
 - Code, comments, docs and log lines in English.
-- Log tags: `[MoodyProbe]` (probe), `[MoodyBench]` (bench). Console prefixes: `mp_`, `mb_`.
+- Log tags: `[MoodyProbe]` (probe), `[MoodyBench]` (bench), `[MoodyShot]` (shot). Console prefixes: `mp_`, `mb_`, `ms_`.
 - **Console output max. 80 characters per line, tag included**: every log line also shows in the in-game console, which cuts longer lines off (~123 characters at 2560×1440, fewer at lower resolutions). `log()` wraps through `emit()` (continuation lines indented two more); still write new commands short: one fact per status line, usage with one option per line (`\n`), long lists on their own line.
 
 ## 3. KCD2 Lua mod mechanics
@@ -34,7 +34,9 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 ## 4. Layout & build
 - `src/probe/` — **MoodyProbe** (mod id `moodyprobe`): weather API, profile blends, rain override, look cvars, screenshots, sound spikes. Moved here from MoodyWeather with its git history; named MoodyWeatherProbe (`mwp_*`, `[MWProbe]`) until 2026-12-03, the old command names still work as aliases. Screenshots: `Saved Games\kingdomcome2\screenshots\`, 2560×1440; downscale with ffmpeg (`-vf scale=800:-1`) before reading.
 - `src/bench/` — **MoodyBench** (mod id `moodybench`): A/B frame-time runs on any cvar (`mb_ab`), raw watcher (`mb_watch`), cloud prototype presets (`mb_start`, `mb_mode`).
-- `tools/build_mod.py <probe|bench|all> [--game <KCD2 folder>] [--no-install] [--uninstall]` — packs `dist\<modid>\`, installs into `<game>\Mods\<modid>` (+ `mod_order.txt`); refuses while `KingdomCome.exe` runs. Game folder from `--game` or `KCD2_GAME`.
+- `src/shot/` — **MoodyShot** (mod id `moodyshot`, `ms_*`, `[MoodyShot]`): read-only game state for `tools/snap.py` (request file `<game>\moodyshot_in.lua`, holds only an id and cvar names; answer in `kcd.log`). Unlike probe and bench it stays installed while the user plays. The cvar list lives in `snap.py`: changing it needs no rebuild.
+- `tools/snap.ahk` (F10, AutoHotkey v2) → `tools/snap.py`: PNG + HDR AVIF + json in `captures/snap/<date>/`. Runs `python.exe` in a hidden console, not `pythonw`: ffmpeg would open a window over the game.
+- `tools/build_mod.py <probe|bench|shot|all> [--game <KCD2 folder>] [--no-install] [--uninstall]` — packs `dist\<modid>\`, installs into `<game>\Mods\<modid>` (+ `mod_order.txt`); refuses while `KingdomCome.exe` runs. Game folder from `--game` or `KCD2_GAME`.
 - **Pipeline code**: `tools/_moodykit/luamod.py` is a generated copy of MoodySuite `moodykit/luamod.py` (`moody vendor`): change it there, never in the copy; `tools/build_mod.py` only lists the mods.
 - Adding a tool: `src/<name>/<modid>.lua` + `mod.manifest`, one line in `MODS` in `build_mod.py`, a section in `README.md`.
 - `docs/CHEATSHEET.md` — all commands (incl. MoodyWeather `mw_*` and MoodyRain debug) and the test recipes used so far, with results as `§n` links into MoodyWeather's findings. Add new commands and every new test recipe there.

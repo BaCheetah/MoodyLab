@@ -4,7 +4,7 @@
 
 Dev tools for the Moody mods for *Kingdom Come: Deliverance II* ([MoodyWeather](https://github.com/BaCheetah/MoodyWeather), [MoodyRain](https://github.com/BaCheetah/MoodyRain), [MoodyClouds](https://github.com/BaCheetah/MoodyClouds)). These are console tools for measuring and testing the game. Players do not need them, and they are not released on Nexus.
 
-The two in-game tools (MoodyProbe, MoodyBench) are plain Lua mods for the `Mods` folder. They run without `-devmode` and write everything to `kcd.log` in the game folder.
+The in-game tools (MoodyProbe, MoodyBench, MoodyShot) are plain Lua mods for the `Mods` folder. They run without `-devmode` and write everything to `kcd.log` in the game folder.
 
 **Cheat sheet:** [docs/CHEATSHEET.md](docs/CHEATSHEET.md) lists every command (director, probe, bench, MoodyRain debug) and the test recipes used so far.
 
@@ -39,6 +39,19 @@ A fair A/B frame-time logger. It switches a cvar back and forth between two valu
 | `mb_start [phaseSec] [pairs]`, `mb_mode <original\|adaptive\|debug>` | Presets for the adaptive cloud prototype, whose shader reads its mode from `r_VolumetricCloudsRaymarchStepNum % 4` |
 
 Example: `mb_ab r_VolumetricCloudsRaymarchStepNum 96 64 8 6`. A negative delta means B is faster. If there is no difference, the game may be CPU-limited.
+
+### Snap hotkey (`tools/snap.ahk`, `tools/snap.py`, mod `moodyshot`)
+One key while playing: an HDR shot through OBS plus everything known about the moment. Start `tools/snap.ahk` (AutoHotkey v2) and press **F10** in the game (only active while the game is in front; change the key in the script). Files go to `captures/snap/<date>/`:
+
+| File | Content |
+|---|---|
+| `<time>.png` | SDR view image (OBS source screenshot) |
+| `<time>.avif` | The HDR picture: 10 bit BT.2020 PQ, one frame of a 1 s OBS recording, which is deleted afterwards |
+| `<time>.json` | Game time, MoodyWeather director state, rain, wind, light colours, camera, player, nearest places, fps, look and quality cvars, nits statistics, the last MoodyWeather log lines, the loaded save, SHA-256 of the extra engine paks, mod list |
+
+- `captures/snap/snap.log` gets one line per shot. If something is missing, the reason is there and in the json (`problems`).
+- The game state comes from the mod **MoodyShot** (`src/shot`, tag `[MoodyShot]`, `ms_status`, `ms_poll <ms>`). It only reads: it looks at a small request file in the game folder once per second and answers in `kcd.log`. No answer while the game is paused or in the main menu, because script timers stand still there; the shot itself still works.
+- Without the key: `python -I tools/snap.py [--note "text"] [--no-hdr]`. If OBS is already recording, that recording is left alone and there is no `.avif`.
 
 ### OBS / HDR review (`tools/obs_ws.py`, `tools/hdr_view.py`)
 Remote eyes for tuning with HDR output on, where `r_GetScreenShot` clips everything above SDR white. Python 3.10+ standard library (`hdr_view.py` also needs numpy) and ffmpeg on `PATH`.
@@ -94,7 +107,7 @@ Python 3.10+ (standard library only). Close the game first, because it locks mod
 ```powershell
 python -I tools/build_mod.py all --game "C:\Program Files (x86)\Steam\steamapps\common\KingdomComeDeliverance2"
 ```
-- `probe`, `bench` or `all` builds `dist\<modid>\`, installs it as `Mods\<modid>` and adds it to `mod_order.txt`.
+- `probe`, `bench`, `shot` or `all` builds `dist\<modid>\`, installs it as `Mods\<modid>` and adds it to `mod_order.txt`.
 - `--no-install` only builds. `--uninstall` removes the mod folder and its `mod_order.txt` line.
 - The game folder can also come from the environment variable `KCD2_GAME`.
 
@@ -103,9 +116,11 @@ python -I tools/build_mod.py all --game "C:\Program Files (x86)\Steam\steamapps\
 |---|---|
 | `src/probe/` | MoodyProbe: `moodyprobe.lua` + `mod.manifest` |
 | `src/bench/` | MoodyBench: `moodybench.lua` + `mod.manifest` |
+| `src/shot/` | MoodyShot: `moodyshot.lua` + `mod.manifest` |
 | `tools/build_mod.py` | Pack and install a tool |
 | `tools/_moodykit/` | Shared build pipeline, a generated copy of the MoodySuite toolkit (edit it there, not here) |
 | `tools/obs_ws.py`, `tools/hdr_view.py` | OBS remote capture and HDR review images |
+| `tools/snap.ahk`, `tools/snap.py` | Hotkey: HDR shot + game state |
 | `tools/memwatch.py` | Memory log of a game session (CSV) for crash hunting |
 | `tools/crashcatch.py` | Crash catcher: debugger attachment, Lua call chain and Lua error texts read from the game's memory |
 | `tools/cut.py` | Edit list (TOML) to a finished SDR / HDR10 video, checks, contact sheets, thumbnails |

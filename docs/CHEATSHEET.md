@@ -3,7 +3,7 @@
 Console commands and test recipes that have already been used for the Moody mods (KCD2). Open the console with `~`. Every tool logs to `<game>\kcd.log`, which is written live and can be read while the game runs. Measured results are in [MoodyWeather findings](https://github.com/BaCheetah/MoodyWeather/blob/main/docs/FINDINGS.md); `§n` below refers to a section there.
 
 - [Setup](#setup)
-- [Commands](#commands): director `mw_*`, probe `mp_*`, bench `mb_*`, MoodyRain debug
+- [Commands](#commands): director `mw_*`, probe `mp_*`, bench `mb_*`, shot `ms_*`, MoodyRain debug
 - [Test recipes](#test-recipes)
 - [Gotchas](#gotchas)
 - [Useful profiles and values](#useful-profiles-and-values)
@@ -13,7 +13,7 @@ Console commands and test recipes that have already been used for the Moody mods
 Close the game before every build, because it locks the mod paks.
 
 ```powershell
-# MoodyLab tools (probe + bench) into Mods\ and mod_order.txt
+# MoodyLab tools (probe + bench + shot) into Mods\ and mod_order.txt
 python -I tools/build_mod.py all --game "<game>"
 python -I tools/build_mod.py probe --uninstall --game "<game>"   # remove again
 
@@ -71,6 +71,13 @@ Turn the director off with `mw_off` before probe experiments, otherwise it re-ap
 | `mp_snd rtpcp <name> <v> [hold_s]` | Set the same RTPC on the player's proxy (this drives your own triggers) |
 | `mp_snd occl Ignore\|SingleRay\|MultiRay` | Occlusion mode of the player's proxy |
 | `mp_snd offset <x> <y> <z>` | Move the player's proxy (`0 0 1.7` = head height) |
+
+### MoodyShot (`ms_*`, tag `[MoodyShot]`)
+| Command | Use |
+|---|---|
+| F10 (with `tools/snap.ahk` running) | HDR shot + game state into `captures/snap/<date>/` |
+| `ms_status` | Poll state, answered requests |
+| `ms_poll <ms>` | Request poll interval (default 1000, at least 250); `0` = off |
 
 ### MoodyBench (`mb_*`, tag `[MoodyBench]`)
 | Command | Use |
@@ -175,6 +182,7 @@ Each recipe gives its setup, the commands, what to watch, and the result so far.
 - **HDR review path**: OBS (Rec.2100 PQ, P010) records clean HDR; frames from those recordings can be measured and converted for review. Under HDR, use OBS instead of `mp_shot`. Quick still: `python -I tools/obs_ws.py shot -w 1280` (add `--nits` for exact nits from a 1 s recording). Sky and clouds show there where `r_GetScreenShot` gave a pure white sky even at 19.3 h (2026-12-04). Since the Game Capture source runs on Rec.2100 PQ (`rgb10a2_space = 2100pq`, 2026-12-04), OBS tone-maps the source screenshot to SDR itself (about gamma 2.2 + Reinhard, ~245 nits = 1.0; highlights never reach 255): look at the PNG as it is. The old `--pq` decode read it as PQ and showed ~4x the real nits; it now refuses.
 - **Director vs. probe**: the director re-applies its profile every game hour, so run `mw_off` before probe weather tests and `mw_on` afterwards.
 - **Rain override is not saved**: after a restart it reads -1 again, so a crash mid-test leaves nothing behind (§12).
+- **No key binding from the console**: `WHGame.dll` (1.5) holds the string `bind` only in its OpenSSL part (checked 2026-12-19), so a hotkey has to come from outside (AutoHotkey) and reach Lua through a polled file, as MoodyShot does.
 - **Optional arguments** use `%line`: a missing argument falls back to its default, and nothing is refused.
 - **Builds** with the game running fail on purpose (the pak is locked).
 
