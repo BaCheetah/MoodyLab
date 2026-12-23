@@ -193,7 +193,8 @@ function M.Status()
 end
 
 -- timers die when a save is loaded: re-arm on every gameplay start
-function M:OnGameplayStarted() M.Arm() end
+-- (the old id is only forgotten, never killed: ids start again at 1, it would hit another mod's new timer)
+function M:OnGameplayStarted() M.timer = nil; M.Arm() end
 
 M.lastId = inbox()
 pcall(UIAction.RegisterEventSystemListener, M, "System", "OnGameplayStarted", "OnGameplayStarted")

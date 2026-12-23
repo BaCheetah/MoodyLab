@@ -316,17 +316,18 @@ def build_segment(edit, i, item, dst):
              '-frames:v', str(round(dur * edit.fps))] + seg_encode(edit) + [dst])
         return dur
     # A/B: a soft-edged vertical wipe that travels from 85 % to 15 % and back across the item, divider line
+    # at paper white like the titles (full white is 10 000 nits in PQ)
     a, b = edit.path(item['ab'][0]), edit.path(item['ab'][1])
     rgb = 'gbrp' if edit.mode == 'sdr' else 'gbrp10le'
     x = "W*(0.5+0.35*cos(2*PI*t/%.3f))" % dur
     fc = ('[0:v]%s,format=%s[a];[1:v]%s,format=%s[b];'
           'color=c=black:s=%dx%d:r=%d:d=%.3f,format=%s[m0];color=c=white:s=%dx%d:r=%d:d=%.3f,format=%s[m1];'
           '[m0][m1]overlay=x=\'%s\':y=0:eval=frame[m];[a][b][m]maskedmerge[ab];'
-          'color=c=white:s=4x%d:r=%d:d=%.3f,format=%s[line];[ab][line]overlay=x=\'%s-2\':y=0:eval=frame,'
+          'color=c=%s:s=4x%d:r=%d:d=%.3f,format=%s[line];[ab][line]overlay=x=\'%s-2\':y=0:eval=frame,'
           'format=%s%s[v]'
           % (edit.norm(probe(a)['pq']), rgb, edit.norm(probe(b)['pq']), rgb,
              edit.w, edit.h, edit.fps, dur, rgb, edit.w, edit.h, edit.fps, dur, rgb, x,
-             edit.h, edit.fps, dur, rgb, x, edit.pix(),
+             edit.text_color(), edit.h, edit.fps, dur, rgb, x, edit.pix(),
              ''.join(',' + t for t in edit.ab_labels(item) + texts)))
     run(['ffmpeg', '-v', 'error', '-y', '-ss', '%.3f' % t_in, '-t', '%.3f' % dur, '-i', a,
          '-ss', '%.3f' % t_in, '-t', '%.3f' % dur, '-i', b, '-filter_complex', fc, '-map', '[v]',
