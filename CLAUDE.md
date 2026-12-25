@@ -13,7 +13,7 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 - Sister projects (measured facts live there, not here):
   - **MoodyWeather** (`..\MoodyWeather`): Lua weather director. Probe results: its `docs/FINDINGS.md`, plan and spikes: `docs/PLAN.md` (both quote the old `mwp_*` names: the probe keeps them as console aliases, so never reuse an old name).
   - **MoodyRain** (`..\MoodyRain`): rain shader engine pak; its `CLAUDE.md` documents the shader build (ShaderCacheGen, `pak.cfg`).
-  - **MoodyClouds** (`..\MoodyClouds`, released 1.0.0): volumetric cloud shader on the vanilla `Clouds.cfx`. `mb_start` / `mb_mode` are the presets of its old local prototype (adaptive raymarching on top of BohemianSkies).
+  - **MoodyClouds** (`..\MoodyClouds`, released 1.0.0): volumetric cloud shader on the vanilla `Clouds.cfx`.
 
 ## 1. Copyright
 - **Never commit Warhorse game files or extracts** (`.xml` tables, scripts, `.cfx`, `.dds`, paks). Extracts go into `extract/` (git-ignored). Names, numbers and API names may be quoted as facts.
@@ -32,8 +32,8 @@ Dev tools (console Lua mods) for the Moody mods for *Kingdom Come: Deliverance I
 - Syntax check before a build: `moody lint` from the MoodySuite folder (MoodyKit, LuaJIT via `pip install lupa`; checks every `src/**/*.lua` of the suite, or the files given). Runtime errors still only show in game (look for each tool's `loaded` log line).
 
 ## 4. Layout & build
-- `src/probe/` — **MoodyProbe** (mod id `moodyprobe`): weather API, profile blends, rain override, look cvars, screenshots, sound spikes. Moved here from MoodyWeather with its git history; named MoodyWeatherProbe (`mwp_*`, `[MWProbe]`) until 2026-12-03, the old command names still work as aliases. Screenshots: `Saved Games\kingdomcome2\screenshots\`, 2560×1440; downscale with ffmpeg (`-vf scale=800:-1`) before reading.
-- `src/bench/` — **MoodyBench** (mod id `moodybench`): A/B frame-time runs on any cvar (`mb_ab`), raw watcher (`mb_watch`), cloud prototype presets (`mb_start`, `mb_mode`).
+- `src/probe/` — **MoodyProbe** (mod id `moodyprobe`): weather API, profile blends, rain override, look cvars, sound spikes. Moved here from MoodyWeather with its git history; named MoodyWeatherProbe (`mwp_*`, `[MWProbe]`) until 2026-12-03, the old command names still work as aliases. Screenshots: `Saved Games\kingdomcome2\screenshots\`, 2560×1440; downscale with ffmpeg (`-vf scale=800:-1`) before reading.
+- `src/bench/` — **MoodyBench** (mod id `moodybench`): A/B frame-time runs on any cvar (`mb_ab`), raw watcher (`mb_watch`).
 - `src/shot/` — **MoodyShot** (mod id `moodyshot`, `ms_*`, `[MoodyShot]`): read-only game state for `tools/snap.py` (request file `<game>\moodyshot_in.lua`, holds only an id and cvar names; answer in `kcd.log`). Unlike probe and bench it stays installed while the user plays. The cvar list lives in `snap.py`: changing it needs no rebuild.
 - `tools/snap.ahk` (F10, AutoHotkey v2) → `tools/snap.py`: PNG + HDR AVIF + json in `captures/snap/<date>/`. Runs `python.exe` in a hidden console, not `pythonw`: ffmpeg would open a window over the game.
 - `tools/build_mod.py <probe|bench|shot|all> [--game <KCD2 folder>] [--no-install] [--uninstall]` — packs `dist\<modid>\`, installs into `<game>\Mods\<modid>` (+ `mod_order.txt`); refuses while `KingdomCome.exe` runs. Game folder from `--game` or `KCD2_GAME`.

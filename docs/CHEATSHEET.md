@@ -24,7 +24,6 @@ python -I tools/weather_sim.py            # after every tuning-table change
 # MoodyRain (in the MoodyRain repo; engine pak, needs the KCD2 Mod Tools)
 python -I tools/build.py --game "<game>" --modtools "<KCD2Mod>"       # release pak
 python -I tools/build_dev.py --game "<game>" --modtools "<KCD2Mod>"   # dev pak with MoodyRainTuning.cfi
-"MoodyRain Tuner.cmd"                                                 # slider GUI, Build & Install
 ```
 
 `--game` can be left out if the environment variable `KCD2_GAME` is set. After loading, check `kcd.log` for each tool's `loaded` line, because Lua syntax errors only show up in game.
@@ -54,17 +53,13 @@ Turn the director off with `mw_off` before probe experiments, otherwise it re-ap
 | `mp_hold <profile> [every_h=1] [blend=3600]` | Re-apply a profile every N game hours; `0` = off |
 | `mp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]` | Set A, blend to B, and at `at` of that blend start a blend to C; logs every 5 s; `0` = off |
 | `mp_rain <value> [ramp_min]` | Set `wh_env_RainIntensityOverride` (with a linear ramp over `ramp_min` real minutes) and log every 5 s |
-| `mp_rain steps [hold_s=45]` | Step through 0.005 / 0.01 / 0.02 / 0.03 / 0.1 / 0.35, one screenshot per step |
+| `mp_rain steps [hold_s=45]` | Step through 0.005 / 0.01 / 0.02 / 0.03 / 0.1 / 0.35 |
 | `mp_rain off` | Override back to -1 (rain fades out on its own) |
 | `mp_look snap` / `mark` / `diff` / `reset` | Read look cvars / multiply them by 1.1 / report which ones changed / write the bases back |
 | `mp_look watch [sec=2]` | Log every change of look, quality and `Cutscene.cfg` cvars |
-| `mp_look series <cvar> <v1> <v2> ..` | Step a cvar through the values with one screenshot each, then restore it |
-| `mp_shot` / `mp_shot now` | One screenshot after the delay / at once |
-| `mp_shot test` | Two shots 5 s apart, one per capture method (exec / cvar) |
-| `mp_shot <game_min>` | Screenshot series every N game minutes; `0` = off |
-| `mp_shot delay <s>` | Delay before typed shots (default 5 real s, enough to close the console) |
+| `mp_look series <cvar> <v1> <v2> ..` | Step a cvar through the values, 8 s each, then restore it |
 | `mp_beat [sec]` | Heartbeat line `BEAT` every 60 s (starts by itself on game start / load); `0` = off |
-| `mp_note <text>` | `NOTE #n` with your text and the full state, screenshot after the shot delay |
+| `mp_note <text>` | `NOTE #n` with your text and the full state |
 | `mp_snd list` | Resolve ATL trigger / RTPC ids (proves nothing: unknown names get an id too) |
 | `mp_snd play <trigger>` / `stop [trigger]` | Play or stop an ATL trigger on the player |
 | `mp_snd rtpc <name> <v> [hold_s]` | Set a global RTPC (held for `hold_s`, re-set every 0.5 s) |
@@ -85,13 +80,11 @@ Turn the director off with `mw_off` before probe experiments, otherwise it re-ap
 | `mb_ab <cvar> <A> <B> [phaseSec=6] [pairs=6]` | A/B frame-time run (A B A … A, 1.5 s warm-up per phase), restores the cvar |
 | `mb_watch [sec=2]` | fps, mean / p95 / p99 frame time, pitch, rain, hour and position per interval; `0` = off |
 | `mb_stop` | Abort and restore the cvar |
-| `mb_start [phaseSec] [pairs]` | Cloud prototype only: `r_VolumetricCloudsRaymarchStepNum` base vs. base + 1 |
-| `mb_mode original\|adaptive\|debug` | Cloud prototype only: switch the mode (step count % 4) |
 
 How to read the result: `delta B-A` is the paired median, and negative means B is faster. Phases marked `INVALID` had camera movement (more than 0.3 m or 3°). If there is no difference, the game may be CPU-limited.
 
 ### MoodyRain debug (dev pak)
-- Set `MR_DEBUG_VIEW 1` in the tuner, then Build & Install. This shows a red crosshair and two rows in the top left:
+- Build and install a dev pak with `python -I tools/build_dev.py --set MR_DEBUG_VIEW=1.0f`. This shows a red crosshair and two rows in the top left:
   - Row 1: sky fraction · Lsky×1000 · relN · dayW.
   - Row 2: fly-by speed `spd` · bloom average/avgLum · avgLum×1000 · `p1.y`.
 - `p1.y` = 8 × engine rain intensity (§17). Scene rain is only drawn from about 0.16 upwards (intensity 0.02).
@@ -116,7 +109,7 @@ Each recipe gives its setup, the commands, what to watch, and the result so far.
 
 ### Long play runs (notes for Claude)
 - Setup: probe installed, `log_IncludeTime = 1` in `user.cfg` (every `kcd.log` line gets the real time).
-- The probe logs a `BEAT` line every 60 s by itself. When you see something, type `mp_note <what you see>` and close the console (screenshot after 5 s).
+- The probe logs a `BEAT` line every 60 s by itself. When you see something, type `mp_note <what you see>` and close the console.
 - After a crash: the game copies the old `kcd.log` into `LogBackups\` on the next start (`kcd Build(0) <date> (<start time>).log`). Report the rough real time and what happened; the last `BEAT` lines give the state.
 
 ### Crash hunting (memory + Lua panic)
@@ -136,7 +129,6 @@ Each recipe gives its setup, the commands, what to watch, and the result so far.
 | Mix profiles | `mp_partial cloudless_sunny foggy_storm cloudless_sunny 0.5 1 1` | Smooth turn with no pop. Rain lags the sky by 0.1–0.5 game h (§9) |
 | Half storm into fog | `mp_partial cloudless_sunny foggy_storm foggy_drizzly_B 0.5 1 1` | Very dense fog with only a trace of rain (§9) |
 | Quest weather | Load a quest scene (e.g. the Semine wedding), `mp_watch 10`, `mp_set foggy_storm 0 1 1` | Quests don't protect their weather. `IsWorldTimePaused()` = true during the scene is the back-off signal (§1d) |
-| Screenshot series in play | `mp_shot 15` (every 15 game min) while playing / skipping time | Good for reviewing a whole day afterwards. At most 1 file per second (§10) |
 
 ### Rain override and drizzle
 | Question | Commands | Result |
@@ -168,18 +160,16 @@ Each recipe gives its setup, the commands, what to watch, and the result so far.
 | Question | Commands | Notes |
 |---|---|---|
 | Cost of a cvar | Stand still, then `mb_ab <cvar> <A> <B> 8 6` | ~1.5 min per run. Do not move or turn the camera, and do not open menus |
-| Cloud prototype A/B | Prototype pak installed, look at the sky, `mb_start 6 6` | `mb_mode debug` shows the adaptive regions in colour |
 | Rough fps log while playing | `mb_watch 2` | One line per 2 s with position, pitch and rain |
 
 ## Gotchas
-- **Timers do not survive loading a save**: start `mp_watch`, `mp_hold`, `mp_shot` series and `mb_watch` again after every load. The director re-arms its timer by itself.
+- **Timers do not survive loading a save**: start `mp_watch`, `mp_hold` and `mb_watch` again after every load. The director re-arms its timer by itself.
 - **Time skips**: rain intensity freezes during a skip (time ratio ~44–100 instead of 15). A skip is still a valid way to fast-forward weather (§1c).
 - **Console input gets mangled sometimes** (`Set 'foggy' ...`). Check the echoed line in the log; an unknown profile name does nothing.
 - **Screenshots**: saved to `Saved Games\kingdomcome2\screenshots\screenshot_YYMMDD_HHMMSS.jpg` at 2560×1440. An open console ends up in the shot, so use the delay. Shrink them before reading them: `ffmpeg -i in.jpg -vf scale=800:-1 out.jpg`. Match files by time, not by count.
 - **Screenshots with HDR output on** (`r_HDROutput 1`): `r_GetScreenShot` writes the HDR frame into the 8-bit JPG without tone mapping, so everything above SDR white clips (2026-12-02: 64 % pure white in a noon shot vs. 9.7 % in SDR, same spot). Such shots do not show what the HDR screen shows. There is no JPG quality cvar (fixed `ScreenShot_*.jpg`, 1.5–6 MB each).
 - **Engine HDR capture is broken**: `wh_r_HDRCaptureFileFormat EXR|JXR` + `r_HDRCapture 1` logs "Taking an HDR screen shot" and creates `Saved Games\kingdomcome2\hdrcaptures\`, but writes no file (tested in SDR and HDR, 2026-12-02).
-- **Do not use `e_ScreenShot` for `mp_shot`**: the multi-frame high-res shot (`e_ScreenShotWidth/Height`) wrote `screenshots\HiRes\00000.tga` (uncompressed, 2.7 MB at 1280×720, TGA despite JPG) and killed the open console.
-- **HDR review path**: OBS (Rec.2100 PQ, P010) records clean HDR; frames from those recordings can be measured and converted for review. Under HDR, use OBS instead of `mp_shot`. Quick still: `python -I tools/obs_ws.py shot -w 1280` (add `--nits` for exact nits from a 1 s recording). Sky and clouds show there where `r_GetScreenShot` gave a pure white sky even at 19.3 h (2026-12-04). Since the Game Capture source runs on Rec.2100 PQ (`rgb10a2_space = 2100pq`, 2026-12-04), OBS tone-maps the source screenshot to SDR itself (about gamma 2.2 + Reinhard, ~245 nits = 1.0; highlights never reach 255): look at the PNG as it is. The old `--pq` decode read it as PQ and showed ~4x the real nits; it now refuses.
+- **HDR review path**: OBS (Rec.2100 PQ, P010) records clean HDR; frames from those recordings can be measured and converted for review. Quick still: `python -I tools/obs_ws.py shot -w 1280` (add `--nits` for exact nits from a 1 s recording). Sky and clouds show there where `r_GetScreenShot` gave a pure white sky even at 19.3 h (2026-12-04). Since the Game Capture source runs on Rec.2100 PQ (`rgb10a2_space = 2100pq`, 2026-12-04), OBS tone-maps the source screenshot to SDR itself (about gamma 2.2 + Reinhard, ~245 nits = 1.0; highlights never reach 255): look at the PNG as it is. The old `--pq` decode read it as PQ and showed ~4x the real nits; it now refuses.
 - **Director vs. probe**: the director re-applies its profile every game hour, so run `mw_off` before probe weather tests and `mw_on` afterwards.
 - **Rain override is not saved**: after a restart it reads -1 again, so a crash mid-test leaves nothing behind (§12).
 - **No key binding from the console**: `WHGame.dll` (1.5) holds the string `bind` only in its OpenSSL part (checked 2026-12-19), so a hotkey has to come from outside (AutoHotkey) and reach Lua through a polled file, as MoodyShot does.

@@ -1,18 +1,14 @@
 """hdr_view.py - turn an HDR capture into an SDR review image + luminance stats.
 
-Inputs (decoded with ffmpeg, no extra Python packages besides numpy):
-  .mp4/.mkv/..    PQ (ST 2084) video, e.g. an OBS Rec.2100 PQ recording; --at picks the frame
-  .exr            float RGB; --scale says what 1.0 means in nits (scRGB: 80)
-  .jpg/.png --pq  8-bit image whose values are PQ (ST 2084) code values
+Input: a PQ (ST 2084) video (.mp4, .mkv, ..), e.g. an OBS Rec.2100 PQ recording; --at picks the frame. Decoded with
+ffmpeg, no extra Python packages besides numpy.
 
 View transform (meant to approximate what the HDR display shows, squeezed into SDR):
   nits -> divide by --white (paper white / UI brightness) -> extended Reinhard roll-off
   so that --peak maps to 1.0 -> sRGB. Hue is kept (luminance-ratio scaling).
 
 Usage:
-  python -I hdr_view.py clip.mp4 --at 1.5 --white 300 [--false]
-  python -I hdr_view.py in.exr [--scale 80] [--white 200] [--peak 1000] [--width 1280] [--false] [-o out.png]
-  python -I hdr_view.py shot.jpg --pq ...
+  python -I hdr_view.py clip.mp4 [--at 1.5] [--white 200] [--peak 1000] [--width 1280] [--false] [-o out.png]
 """
 import argparse, json, os, subprocess, sys
 import numpy as np
@@ -23,21 +19,6 @@ def probe_size(path):
                           "stream=width,height", "-of", "json", path], capture_output=True, text=True, check=True)
     s = json.loads(out.stdout)["streams"][0]
     return s["width"], s["height"]
-
-
-def read_float(path):
-    w, h = probe_size(path)
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "gbrpf32le", "-"],
-                         capture_output=True, check=True).stdout
-    g, b, r = np.frombuffer(raw, np.float32).reshape(3, h, w)
-    return np.stack([r, g, b], -1).astype(np.float64)
-
-
-def read_8bit(path):
-    w, h = probe_size(path)
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-                         capture_output=True, check=True).stdout
-    return np.frombuffer(raw, np.uint8).reshape(h, w, 3).astype(np.float64) / 255.0
 
 
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".webm")
@@ -85,30 +66,23 @@ def false_color(nits):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("src")
-    ap.add_argument("--pq", action="store_true", help="8-bit input holds PQ code values (BT.2020)")
-    ap.add_argument("--scale", type=float, default=80.0, help="nits per 1.0 for float input (scRGB = 80)")
     ap.add_argument("--white", type=float, default=200.0, help="nits shown as SDR white")
     ap.add_argument("--peak", type=float, default=1000.0, help="display peak nits, rolled off to SDR 1.0")
-    ap.add_argument("--at", type=float, default=0.0, help="video input: time in seconds")
+    ap.add_argument("--at", type=float, default=0.0, help="time in seconds")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--false", action="store_true", help="also write a false-colour nits map")
     ap.add_argument("-o", "--out")
     a = ap.parse_args()
 
-    if a.src.lower().endswith(VIDEO_EXT):
-        code, trc, prim = read_video_frame(a.src, a.at)
-        print(f"video frame at {a.at} s, transfer {trc}, primaries {prim}")
-        if trc != "smpte2084":
-            sys.exit("not a PQ video: nothing to do")
-        rgb = pq_to_nits(code)
-        if prim == "bt2020":
-            rgb = rgb @ BT2020_TO_709.T
-    elif a.src.lower().endswith(".exr"):
-        rgb = read_float(a.src) * a.scale
-    elif a.pq:
-        rgb = pq_to_nits(read_8bit(a.src)) @ BT2020_TO_709.T
-    else:
-        sys.exit("8-bit input needs --pq")
+    if not a.src.lower().endswith(VIDEO_EXT):
+        sys.exit("needs a PQ video (%s)" % ", ".join(VIDEO_EXT))
+    code, trc, prim = read_video_frame(a.src, a.at)
+    print(f"video frame at {a.at} s, transfer {trc}, primaries {prim}")
+    if trc != "smpte2084":
+        sys.exit("not a PQ video: nothing to do")
+    rgb = pq_to_nits(code)
+    if prim == "bt2020":
+        rgb = rgb @ BT2020_TO_709.T
     rgb = np.maximum(rgb, 0)
     nits = luminance(rgb)
 

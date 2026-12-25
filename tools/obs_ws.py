@@ -134,11 +134,6 @@ def wait_closed(path, timeout=20):
     return False
 
 
-PQ_GONE = ("--pq is gone: the source screenshot is no longer PQ. With Game Capture on rgb10a2_space = 2100pq\n"
-           "OBS tone-maps the HDR game into an SDR PNG (read as PQ it showed ~4x the real nits).\n"
-           "Look at the PNG as it is; for exact nits use --nits (a 1 s recording, PQ decoded).")
-
-
 def nits_view(obs, path, width, white, peak, sec=1.0):
     """Exact nits for a shot: record `sec` s of the same view, decode the middle frame with hdr_view.py into
     <name>_view.png, delete the recording. Returns (view path, nits line). Source screenshots cannot give exact
@@ -207,12 +202,9 @@ def main():
     ap.add_argument("--keep", action="store_true", help="clip: keep the recording after extracting")
     ap.add_argument("--nits", action="store_true",
                     help="shot/series: also record 1 s and write a PQ-decoded _view.png with exact nits")
-    ap.add_argument("--pq", action="store_true", help=argparse.SUPPRESS)  # removed 2026-12-04: explains why
     ap.add_argument("--white", type=float, default=300, help="clip/--nits: nits shown as SDR white (OBS SDR white level)")
     ap.add_argument("--peak", type=float, default=1000, help="clip/--nits: display peak nits")
     a = ap.parse_args()
-    if a.pq:
-        sys.exit(PQ_GONE)
     obs = OBS(password=os.environ.get("OBS_WS_PASSWORD") or config_password())
     stamp = lambda: time.strftime("%Y%m%d_%H%M%S") + f"_{int(time.time() * 1000) % 1000:03d}"
 

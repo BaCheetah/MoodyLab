@@ -11,7 +11,6 @@
 --   mp_cvar <name> [value]           read a cvar, or set it (System.SetCVar) and read it back
 --   mp_hold <profile> [every_h] [blend]  re-apply a profile every [every_h] game hours, 0 = off
 --   mp_partial <A> <B> <C> [at] [blend_h] [blendC_h]  start a blend to C while A->B still runs
---   mp_shot [test|<game_min>|method|partial]  screenshots logged with time, phase and rain
 --   mp_watch [sec]                   log game time, rain and clock state (paused, faked TOD,
 --                                     time ratio, time jumps) every [sec] real seconds, 0 = off
 --   mp_rain <value|off|steps> [..]   rain override spike (wh_env_RainIntensityOverride)
@@ -19,14 +18,15 @@
 --   mp_snd list|play|stop|rtpc|rtpcp  drizzle sound spike: vanilla ATL triggers on the player, RTPCs
 --   mp_beat [sec=60]                 heartbeat for long play runs (real time, weather, rain, player, fps),
 --                                     starts by itself on every game start / load; 0 = off
---   mp_note <text>                   your note + full state, screenshot after the shot delay
--- Everything goes to kcd.log with the tag [MoodyProbe]. The old mp_* names stay as console aliases.
+--   mp_note <text>                   your note + full state
+-- Everything goes to kcd.log with the tag [MoodyProbe]. The old mwp_* names stay as console aliases.
+-- Pictures: OBS (tools/obs_ws.py shot, tools/snap.py); the game's own screenshot command clips highlights with HDR on.
 
 MoodyProbe = MoodyProbe or MoodyWeatherProbe or {}
 MoodyWeatherProbe = MoodyProbe   -- old name, kept for scripts that still call it
 local P = MoodyProbe
 
--- Console command mp_<name>, plus the old name mp_<name> as an alias.
+-- Console command mp_<name>, plus the old name mwp_<name> as an alias.
 function P.Cmd(name, call, help)
 	System.AddCCommand("mp_" .. name, "MoodyProbe." .. call, "MoodyProbe: " .. help)
 	System.AddCCommand("mwp_" .. name, "MoodyProbe." .. call, "MoodyProbe: alias of mp_" .. name)
@@ -292,21 +292,6 @@ function P.CVarLine(line)
 	end
 end
 
--- mp_shot: screenshots for remote review (Saved Games\kingdomcome2\screenshots, or
--- <game>\USER\ScreenShots). Every shot is logged with a number, game time, phase and rain, so the
--- images can be matched to the log by order and file time.
---   mp_shot test        try both trigger methods 5 real s apart (check which one made a file)
---   mp_shot             one shot after the delay (time to close the console)
---   mp_shot now         one shot at once
---   mp_shot <min>       a shot every <min> game minutes (first one after the delay), 0 = off
---   mp_shot delay <s>   real seconds before a typed shot / test / series start (default 5)
---   mp_shot method <exec|cvar>   pick the trigger method (default exec)
---   mp_shot partial <0|1>        automatic shots during mp_partial (default 1)
-P.shotMethod = P.shotMethod or "exec"
-if P.shotPartial == nil then P.shotPartial = true end
-P.shotDelay = P.shotDelay or 5
-P.shotCount = P.shotCount or 0
-
 -- os.date is not available in KCD2's Lua: CryEngine's System.GetLocalOSTime() (a table with hour, min,
 -- sec) first, os.date as a fallback; "?" when neither works
 local function realTime()
@@ -316,75 +301,6 @@ local function realTime()
 	end
 	local ok, s = pcall(os.date, "%H:%M:%S")
 	return ok and s or "?"
-end
-
--- `r_GetScreenShot 1` is a one-shot capture command (saves the next frame), not a setting.
-local function shoot(label, method)
-	method = method or P.shotMethod
-	local ok, err
-	if method == "cvar" then
-		ok, err = pcall(System.SetCVar, "r_GetScreenShot", 1)
-	else
-		ok, err = call(System.ExecuteCommand, "r_GetScreenShot 1")
-	end
-	P.shotCount = P.shotCount + 1
-	local d, h = gameTime()
-	log("shot #%d (%s) %s | ok=%s %s | real %s | day %d %.2f h | rain %.3f",
-		P.shotCount, method, label or "", tostring(ok), ok and "" or tostring(err), realTime(), d, h, rain())
-end
-P.shoot = shoot
-
-local function shotTick()
-	local st = P.shots
-	if not st then return end
-	local now = worldHours()
-	if now and (not st.lastAt or now - st.lastAt >= st.every or now < st.lastAt) then
-		st.lastAt = now
-		shoot("series")
-	end
-	st.timer = Script.SetTimer(2000, shotTick)
-end
-
-function P.ShotLine(line)
-	local a = words(line)
-	local cmd = a[1]
-	local delayMs = math.floor(P.shotDelay * 1000)
-	if cmd == "test" then
-		log("shot test in %.0f s: close the console", P.shotDelay)
-		Script.SetTimer(delayMs, function() shoot("test exec", "exec") end)
-		Script.SetTimer(delayMs + 5000, function() shoot("test cvar", "cvar") end)
-		return
-	elseif cmd == "now" then
-		shoot("now")
-		return
-	elseif cmd == "delay" then
-		P.shotDelay = math.max(0, toNum(a[2], P.shotDelay))
-		log("shot delay: %.0f s", P.shotDelay)
-		return
-	elseif cmd == "method" then
-		if a[2] == "exec" or a[2] == "cvar" then P.shotMethod = a[2] end
-		log("shot method: %s", P.shotMethod)
-		return
-	elseif cmd == "partial" then
-		P.shotPartial = toBool(a[2], true)
-		log("shot during mp_partial: %s", tostring(P.shotPartial))
-		return
-	end
-	if P.shots then
-		if P.shots.timer then Script.KillTimer(P.shots.timer) end
-		P.shots = nil
-	end
-	local every = tonumber(cmd)
-	if not cmd then
-		log("shot in %.0f s: close the console", P.shotDelay)
-		Script.SetTimer(delayMs, function() shoot("single") end)
-		return
-	end
-	if not every or every <= 0 then log("shot series off"); return end
-	P.shots = { every = every / 60 }
-	P.shots.timer = Script.SetTimer(delayMs, shotTick)
-	log("shot series on: every %.0f game minutes (method %s), first in %.0f s: close the console",
-		every, P.shotMethod, P.shotDelay)
 end
 
 -- mp_partial <A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1]   (spike 2.8: partial blends)
@@ -409,7 +325,6 @@ local function partialBlend(name, hours, label)
 	local d, h = gameTime()
 	log("partial >>> %s: '%s' blend %.2f h ok=%s ret=%s | day %d %.2f h | rain %.3f",
 		label, name, hours, tostring(okB), tostring(eB), d, h, rain())
-	if P.shotPartial then shoot("partial " .. label) end
 end
 
 local function partialTick()
@@ -430,10 +345,6 @@ local function partialTick()
 		local prog = ""
 		if pt.phase == "B" then prog = string.format("A->B %3.0f%%", 100 * (now - pt.tB) / pt.blend)
 		elseif pt.phase == "C" then prog = string.format("->C %3.0f%%", 100 * (now - pt.tC) / pt.blendC) end
-		if P.shotPartial and (not pt.shotAt or now - pt.shotAt >= 0.1) then
-			pt.shotAt = now
-			shoot("partial " .. pt.phase .. " " .. prog)
-		end
 		local okA, amt = pcall(System.GetCVar, "wh_env_RainCurrentAmount")
 		local d, h = gameTime()
 		log("partial %s %s | day %d %.2f h | rain %.3f | RainCurrentAmount %s",
@@ -471,8 +382,7 @@ end
 -- the override is on? (d) does the override replace or add to engine rain?
 --   mp_rain <value> [ramp_min=0]   set the override, optionally ramped over <ramp_min> game minutes
 --   mp_rain off                    back to -1 at once, keep logging for 2 real minutes (decay)
---   mp_rain steps [hold_s=45]      RAIN_STEPS, then off; each held <hold_s> real s,
---                                   a screenshot 15 s into every step
+--   mp_rain steps [hold_s=45]      RAIN_STEPS, then off; each held <hold_s> real s
 -- Every 5 real s: target, cvar read-back, GetRainIntensity, RainCurrentAmount, game time.
 -- Turn the director off first (mw_off) so it does not change the profile mid-test.
 local RAIN_CVAR = "wh_env_RainIntensityOverride"
@@ -512,7 +422,7 @@ local function rainTick()
 		local elapsed = (rn.ticks or 0) * 5
 		local i = math.floor(elapsed / rn.hold) + 1
 		if i ~= rn.stepIndex then
-			rn.stepIndex, rn.shotDone = i, false
+			rn.stepIndex = i
 			if i <= #RAIN_STEPS then
 				rainWrite(RAIN_STEPS[i])
 				log("rain: step %d/%d -> %.3f", i, #RAIN_STEPS, RAIN_STEPS[i])
@@ -520,10 +430,6 @@ local function rainTick()
 				rainWrite(-1)
 				log("rain: steps done -> off (-1), logging the decay")
 			end
-		end
-		if not rn.shotDone and elapsed - (i - 1) * rn.hold >= 15 then
-			rn.shotDone = true
-			shoot(i <= #RAIN_STEPS and string.format("rain step %.3f", RAIN_STEPS[i]) or "rain off")
 		end
 		if i > #RAIN_STEPS + 1 then rainStop("steps finished"); return end
 		label = i <= #RAIN_STEPS and string.format("step %.3f", RAIN_STEPS[i]) or "off (decay)"
@@ -584,8 +490,8 @@ end
 --   mp_look diff       compare with the remembered base and marks: kept / reset to base / other
 --   mp_look reset      write the remembered base values back
 --   mp_look watch [sec=2]   log every change of look, quality and cutscene cvars (spike 0.3), 0 = off
---   mp_look series <cvar> <v1> [v2 ..]   base, then each value for 8 real s with a screenshot at 5 s,
---                       then the base again (look checks)
+--   mp_look series <cvar> <v1> [v2 ..]   base, then each value for 8 real s, then the base again
+--                       (look checks)
 local LOOK_MARK = {
 	"e_svoTI_SkyColorMultiplier", "e_svoTI_Saturation", "e_svoTI_DiffuseAmplifier",
 	"e_svoTI_SpecularAmplifier", "e_svoTI_InjectionMultiplier", "e_svoTI_PropagationBooster",
@@ -632,7 +538,7 @@ local function lookWatchTick()
 	w.timer = Script.SetTimer(w.sec * 1000, lookWatchTick)
 end
 
--- mp_look series <cvar> <v1> [v2 ..]: hold each value 8 real s, screenshot after 5 s, then
+-- mp_look series <cvar> <v1> [v2 ..]: hold each value 8 real s, then
 -- restore the value from before the series (look checks such as the sign of SkyColorMultiplier)
 local function lookSeriesTick()
 	local sr = P.lookSeries
@@ -652,8 +558,6 @@ local function lookSeriesTick()
 		pcall(System.SetCVar, sr.name, v)
 		local _, s = cvarRead(sr.name)
 		log("look series %s step %d/%d = %s (read-back %s)", sr.name, i, #sr.values, tostring(v), s)
-	elseif sr.t % 8 == 5 then
-		shoot(string.format("series %s = %s", sr.name, tostring(v)))
 	end
 	sr.timer = Script.SetTimer(1000, lookSeriesTick)
 end
@@ -732,10 +636,10 @@ function P.LookLine(line)
 		local values = {}
 		for i = 3, #a do values[#values + 1] = tonumber(a[i]) end
 		if #values == 0 then log("Usage: mp_look series <cvar> <v1> [v2 ..]"); return end
-		-- first value after 8 s so the console can be closed; the base is shot first for reference
+		-- first value after 8 s so the console can be closed; the base comes first for reference
 		table.insert(values, 1, orig)
 		P.lookSeries = { name = name, orig = orig, values = values, t = -1 }
-		log("look series %s: base %s, then %d values, 8 real s each, screenshot after 5 s (close the console)",
+		log("look series %s: base %s, then %d values, 8 real s each (close the console)",
 			name, tostring(orig), #values - 1)
 		P.lookSeries.timer = Script.SetTimer(1000, lookSeriesTick)
 	else
@@ -745,14 +649,13 @@ end
 
 P.Cmd("look", "LookLine('%line')", "[snap|mark|diff|reset] look cvars vs. graphics menu (spike 0.2)")
 P.Cmd("rain", "RainLine('%line')", "<value> [ramp_min] | off | steps [hold_s] rain override spike")
-P.Cmd("shot", "ShotLine('%line')", "[now|test|<game_min>|delay <s>|method exec|cvar|partial 0|1] screenshots after a delay (default 5 s), 0 = off")
 P.Cmd("partial", "PartialLine('%line')", "<A> <B> <C> [at=0.5] [blend_h=1] [blendC_h=1] partial blend spike, 0 = off")
 P.Cmd("dump", "Dump()", "EnvironmentModule/Calendar API + weather cvars")
 P.Cmd("hold", "HoldLine('%line')", "<profile> [every_h=1] [blend=3600] re-apply a profile, 0 = off")
 P.Cmd("cvar", "CVarLine('%line')", "<cvar> [value] read or set a cvar")
 P.Cmd("set", "SetLine('%line')", "<profile> [blend] [force] [rebuild]")
 P.Cmd("watch", "Watch('%line')", "log game time + rain every [sec], 0 = off")
-log("loaded: mp_dump, mp_set, mp_watch, mp_cvar, mp_hold, mp_partial, mp_shot, mp_rain, mp_look (old names mwp_* still work)")
+log("loaded: mp_dump, mp_set, mp_watch, mp_cvar, mp_hold, mp_partial, mp_rain, mp_look (old names mwp_* still work)")
 
 -- mp_snd: drizzle sound spike (FMOD events behind ATL triggers; can a drizzle get its own sound?).
 --   mp_snd list                        resolve candidate trigger / RTPC ids, player + aux proxy
@@ -902,7 +805,7 @@ end
 -- OnGameplayStarted, timers die on a load) and mp_note for marking a moment. Every line carries the real
 -- time, so "it crashed at 14:20" / "I saw X" can be matched to the weather and rain state in kcd.log.
 --   mp_beat [sec=60]     heartbeat interval, 0 = off
---   mp_note <text>       your note + full state now, and a screenshot after the shot delay (close the console)
+--   mp_note <text>       your note + full state now
 P.beatSec = P.beatSec or 60
 P.noteCount = P.noteCount or 0
 P.ft = P.ft or {}
@@ -997,11 +900,6 @@ function P.NoteLine(line)
 	local n = P.noteCount
 	log("NOTE #%d: %s", n, text)
 	log("NOTE #%d state: %s", n, stateText())
-	local delay = P.shotDelay or 5
-	log("NOTE #%d: screenshot in %.0f s, close the console", n, delay)
-	Script.SetTimer(math.floor(delay * 1000), function()
-		if P.shoot then P.shoot("note #" .. n) end
-	end)
 end
 
 function P:OnGameplayStarted()
@@ -1010,6 +908,6 @@ end
 
 pcall(UIAction.RegisterEventSystemListener, P, "System", "OnGameplayStarted", "OnGameplayStarted")
 P.Cmd("beat", "BeatLine('%line')", "[sec=60] heartbeat with real time, weather, rain, player, fps; 0 = off")
-P.Cmd("note", "NoteLine('%line')", "<text> note with the full state now + a screenshot after the shot delay")
+P.Cmd("note", "NoteLine('%line')", "<text> note with the full state now")
 if gameTime() >= 0 then beatStart("mod loaded") end
 log("loaded: mp_beat, mp_note")

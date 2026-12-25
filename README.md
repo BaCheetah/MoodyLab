@@ -22,11 +22,10 @@ A probe for the game's weather and look systems. The measured results are in Moo
 | `mp_hold <profile> [every_h=1] [blend=3600]` | Re-apply a profile every few game hours; 0 = off |
 | `mp_partial <A> <B> <C> [at] [blend_h] [blendC_h]` | Start a blend to C while A → B is still running |
 | `mp_rain <value> [ramp_min] \| off \| steps [hold_s]` | Rain override spike (`wh_env_RainIntensityOverride`) that logs the read-back and the rain amount every 5 s |
-| `mp_look [snap\|mark\|diff\|reset\|watch [sec]\|series <cvar> <v1> ..]` | Look cvars vs. graphics menu, cvar change watch, value series with one screenshot per value |
-| `mp_shot [now\|test\|<game_min>\|delay <s>\|method\|partial]` | Screenshots (`r_GetScreenShot 1`), logged with time, blend phase and rain |
+| `mp_look [snap\|mark\|diff\|reset\|watch [sec]\|series <cvar> <v1> ..]` | Look cvars vs. graphics menu, cvar change watch, value series |
 | `mp_snd list\|play\|stop\|rtpc\|rtpcp` | Sound spike: vanilla ATL triggers on the player, and RTPCs |
 | `mp_beat [sec=60]` | Heartbeat for long play runs: real time, game time, clock state, rain (and MoodyRain `p1.y`), override, director profile / situation / drizzle, indoors, position, pitch, fps. Starts by itself on every game start and load; `0` = off |
-| `mp_note <text>` | Your note plus the full state at that moment, and a screenshot after the shot delay |
+| `mp_note <text>` | Your note plus the full state at that moment |
 
 ### MoodyBench (`src/bench`, mod id `moodybench`, tag `[MoodyBench]`)
 A fair A/B frame-time logger. It switches a cvar back and forth between two values (A B A B … A) and records frame times for each phase. Each B phase is compared with the mean of the A phases on either side, which cancels out slow drift. Phases in which the camera moves are marked invalid, so stand still and do not look around during a run.
@@ -36,7 +35,6 @@ A fair A/B frame-time logger. It switches a cvar back and forth between two valu
 | `mb_ab <cvar> <A> <B> [phaseSec=6] [pairs=6]` | A/B run on any cvar; the original value is restored afterwards |
 | `mb_watch [sec]` | Raw logger: fps, mean / p95 / p99 frame time, pitch, rain, hour and position per interval; 0 = off |
 | `mb_stop` | Abort the run and restore the cvar |
-| `mb_start [phaseSec] [pairs]`, `mb_mode <original\|adaptive\|debug>` | Presets for the adaptive cloud prototype, whose shader reads its mode from `r_VolumetricCloudsRaymarchStepNum % 4` |
 
 Example: `mb_ab r_VolumetricCloudsRaymarchStepNum 96 64 8 6`. A negative delta means B is faster. If there is no difference, the game may be CPU-limited.
 
@@ -57,7 +55,7 @@ One key while playing: an HDR shot through OBS plus everything known about the m
 Remote eyes for tuning with HDR output on, where `r_GetScreenShot` clips everything above SDR white. Python 3.10+ standard library (`hdr_view.py` also needs numpy) and ffmpeg on `PATH`.
 
 - `obs_ws.py` is a minimal obs-websocket v5 client. Enable it in OBS (Tools → WebSocket Server Settings). The password comes from `OBS_WS_PASSWORD` or OBS's own websocket `config.json`, and is never printed.
-- `hdr_view.py` turns an HDR source into an SDR review image plus luminance stats in nits (and an optional false-colour nits map): a frame of a PQ recording (e.g. OBS set to Rec.2100 PQ), an EXR, or an 8-bit PQ image. OBS source screenshots are no PQ images (see `shot` below).
+- `hdr_view.py` turns an HDR source into an SDR review image plus luminance stats in nits (and an optional false-colour nits map): a frame of a PQ recording (e.g. OBS set to Rec.2100 PQ). OBS source screenshots are no PQ images (see `shot` below).
 - OBS setup for the game: Game Capture properties → colour space for RGB10A2 surfaces = Rec. 2100 (PQ). On the default (sRGB) OBS misreads the game's HDR swapchain and every recording comes out dim and flat.
 
 | Command | What it does |

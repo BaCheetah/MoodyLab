@@ -27,19 +27,6 @@ W, H = 640, 360  # analysis grid
 
 # ---------------------------------------------------------------- reading
 
-def probe(path):
-    out = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
-                          'stream=width,height', '-of', 'json', path], capture_output=True, text=True, check=True)
-    s = json.loads(out.stdout)['streams'][0]
-    return s['width'], s['height']
-
-
-def read_gray(path, w=W, h=H):
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-frames:v', '1', '-vf', 'scale=%d:%d' % (w, h),
-                          '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], capture_output=True, check=True).stdout
-    return np.frombuffer(raw, np.uint8).reshape(h, w).astype(np.float32) / 255.0
-
-
 def read_rgb(path, w=W, h=H):
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-frames:v', '1', '-vf', 'scale=%d:%d' % (w, h),
                           '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True, check=True).stdout

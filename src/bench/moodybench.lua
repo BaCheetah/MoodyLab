@@ -3,19 +3,13 @@
 -- compares every B phase with the mean of its neighbouring A phases (cancels drift).
 -- Commands (console):
 --   mb_ab <cvar> <A> <B> [phaseSec=6] [pairs=6]  A/B run on any cvar, restores the value afterwards
---   mb_start [phaseSec] [pairs]   cloud prototype preset: r_VolumetricCloudsRaymarchStepNum
---                                 base (original) vs. base + 1 (adaptive), see mb_mode
 --   mb_stop                       abort, restore the cvar
---   mb_mode <original|adaptive|debug>  cloud prototype switch: the prototype shader reads its
---                                 mode from r_VolumetricCloudsRaymarchStepNum % 4
---                                 (0 = original, 1 = adaptive, 3 = adaptive + debug tint)
 --   mb_watch [sec]                raw logger: one line per interval (fps, frame times, scene), 0 = off
 -- Stand still and do not look around during a run: phases with camera movement are invalid.
 -- Everything goes to kcd.log with the tag [MoodyBench].
 
 MoodyBench = MoodyBench or {}
 local MB = MoodyBench
-local CLOUD_CVAR = "r_VolumetricCloudsRaymarchStepNum"
 local WARMUP = 1.5
 
 -- Every line also lands in the in-game console, which cuts long lines off instead of wrapping (about 123
@@ -59,9 +53,6 @@ end
 
 local function getCVar(name) return tostring(System.GetCVar(name)) end
 local function setCVar(name, v) System.ExecuteCommand(name .. " " .. tostring(v)) end
-
-local function cloudSteps() return tonumber(System.GetCVar(CLOUD_CVAR)) or 96 end
-local function cloudBase(s) s = s or cloudSteps(); return s - (s % 4) end
 
 local function camera()
 	local okP, p = pcall(System.GetViewCameraPos)
@@ -233,12 +224,6 @@ function MB.AB(cvar, a, b, phaseSec, pairs)
 	r.timer = Script.SetTimer(0, tick)
 end
 
--- cloud prototype preset: original (base) vs. adaptive (base + 1)
-function MB.Start(phaseSec, pairs)
-	local base = cloudBase()
-	MB.AB(CLOUD_CVAR, base, base + 1, phaseSec, pairs)
-end
-
 function MB.Stop()
 	if MB.run then
 		if MB.run.timer then Script.KillTimer(MB.run.timer) end
@@ -246,14 +231,6 @@ function MB.Stop()
 		MB.run = nil
 		log("aborted")
 	end
-end
-
-function MB.Mode(m)
-	local b = cloudBase()
-	local add = ({ original = 0, adaptive = 1, debug = 3 })[tostring(m or "")]
-	if not add then log("mb_mode original|adaptive|debug (current %s=%d)", CLOUD_CVAR, cloudSteps()); return end
-	setCVar(CLOUD_CVAR, b + add)
-	log("mode %s -> %s=%d", m, CLOUD_CVAR, b + add)
 end
 
 ---------------------------------------------------------------------------------------------
@@ -301,13 +278,9 @@ local function args(line)
 	return out
 end
 function MB.ABLine(line) local a = args(line); MB.AB(a[1], a[2], a[3], a[4], a[5]) end
-function MB.StartLine(line) local a = args(line); MB.Start(a[1], a[2]) end
-function MB.ModeLine(line) MB.Mode(args(line)[1]) end
 function MB.WatchLine(line) MB.Watch(args(line)[1]) end
 
 System.AddCCommand("mb_ab", "MoodyBench.ABLine('%line')", "MoodyBench: <cvar> <A> <B> [phaseSec=6] [pairs=6] A/B frame time run")
-System.AddCCommand("mb_start", "MoodyBench.StartLine('%line')", "MoodyBench: cloud prototype A/B original vs. adaptive [phaseSec] [pairs]")
 System.AddCCommand("mb_stop", "MoodyBench.Stop()", "MoodyBench: abort and restore the cvar")
-System.AddCCommand("mb_mode", "MoodyBench.ModeLine('%line')", "MoodyBench: cloud prototype original|adaptive|debug")
 System.AddCCommand("mb_watch", "MoodyBench.WatchLine('%line')", "MoodyBench: raw logger every [sec], 0 = off")
-log("loaded: mb_ab, mb_start, mb_stop, mb_mode, mb_watch")
+log("loaded: mb_ab, mb_stop, mb_watch")
