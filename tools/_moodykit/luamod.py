@@ -2,7 +2,7 @@
 """Lua mod pipeline of the Moody suite: pack a mod, install it into the game's Mods folder, release zip.
 
 A KCD2 Lua mod = Mods/<modid>/mod.manifest + Mods/<modid>/Data/<modid>.pak (zip, root data/: the Lua file goes to
-Scripts/Mods/<modid>.lua) + its id in Mods/mod_order.txt. The game locks the pak while running.
+Scripts/Mods/<modid>.lua) + its id in Mods/mod_order.txt, if that file exists. The game locks the pak while running.
 
 Each repo lists its mods and calls main() from a thin tools/build_mod.py. The repos carry a generated copy of this
 file in tools/_moodykit/ (moody vendor), so a single clone builds on its own.
@@ -44,6 +44,30 @@ def write_order(order, lines):
     open(order, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines) + '\n')
 
 
+def register(mods, mod_id):
+    """The id into mod_order.txt, only if that file exists: with it the game loads just the ids it lists, without it
+    every mod. Creating it with one line would switch all other mods off."""
+    order, lines = read_order(mods)
+    if not os.path.exists(order):
+        print('mod_order.txt: there is none, so the game loads every mod (not created on purpose)')
+    elif mod_id not in [l.strip() for l in lines]:
+        write_order(order, lines + [mod_id])
+        print('mod_order.txt: added ' + mod_id)
+
+
+def workshop_copies(game, mod_id):
+    """folders of subscribed Workshop items with this mod id (steamapps/workshop/content/1771300/<item>)"""
+    base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(game))), 'workshop', 'content', '1771300')
+    found = []
+    for item in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        manifest = os.path.join(base, item, 'mod.manifest')
+        if os.path.exists(manifest):
+            m = re.search(r'<modid>\s*([^<]*?)\s*</modid>', open(manifest, encoding='utf-8', errors='replace').read())
+            if m and m.group(1).lower() == mod_id.lower():
+                found.append(os.path.join(base, item))
+    return found
+
+
 def mods_folder(game):
     mods = os.path.join(game, 'Mods')
     if not os.path.isdir(mods):
@@ -59,11 +83,11 @@ def install(mod_id, dist, game):
     os.makedirs(os.path.join(target, 'Data'), exist_ok=True)
     shutil.copyfile(os.path.join(dist, 'Data', mod_id + '.pak'), os.path.join(target, 'Data', mod_id + '.pak'))
     shutil.copyfile(os.path.join(dist, 'mod.manifest'), os.path.join(target, 'mod.manifest'))
-    order, lines = read_order(mods)
-    if mod_id not in [l.strip() for l in lines]:
-        write_order(order, lines + [mod_id])
-        print('mod_order.txt: added ' + mod_id)
+    register(mods, mod_id)
     print('installed: ' + target)
+    for path in workshop_copies(game, mod_id):
+        print('WARNING: a copy from the Steam Workshop wins over this build while its id is in mod_order.txt. '
+              'Unsubscribe before testing: ' + path)
 
 
 def uninstall(mod_id, game):
